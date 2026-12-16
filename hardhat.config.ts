@@ -35,7 +35,8 @@ const mediumRunsConfig: SolcUserConfig = {
     ...defaultConfig.settings,
     optimizer: {
       ...defaultConfig.settings.optimizer,
-      runs: 800,
+      // Keep the global book below the EIP-170 deployment size limit.
+      runs: 1,
     },
   },
 };
@@ -48,7 +49,7 @@ const config: HardhatUserConfig = {
     },
   },
   gasReporter: {
-    enabled: process.env.GAS_REPORTER != "false",
+    enabled: process.env.GAS_REPORTER == "true",
     token: "FTM",
     currency: "USD",
     gasPriceApi: "https://api.ftmscan.com/api?module=proxy&action=eth_gasPrice",
@@ -69,18 +70,19 @@ const config: HardhatUserConfig = {
       blockGasLimit: 30000000,
       allowUnlimitedContractSize: true,
     },
-    fantom: {
-      url: process.env.FANTOM_RPC,
-      accounts: [process.env.PRIVATE_KEY as string],
+    localhost: {
+      url: process.env.LOCAL_RPC ?? "http://127.0.0.1:8545",
+      accounts: process.env.PRIVATE_KEY ? [process.env.PRIVATE_KEY] : "remote",
     },
-    fantom_testnet: {
-      url: process.env.FANTOM_TESTNET_RPC,
-      accounts: [process.env.PRIVATE_KEY as string],
-    },
-    fantom_sonic_testnet: {
-      url: process.env.FANTOM_SONIC_TESTNET_RPC,
-      accounts: [process.env.PRIVATE_KEY as string],
-    },
+    ...(process.env.FANTOM_RPC && process.env.PRIVATE_KEY
+      ? {fantom: {url: process.env.FANTOM_RPC, accounts: [process.env.PRIVATE_KEY]}}
+      : {}),
+    ...(process.env.FANTOM_TESTNET_RPC && process.env.PRIVATE_KEY
+      ? {fantom_testnet: {url: process.env.FANTOM_TESTNET_RPC, accounts: [process.env.PRIVATE_KEY]}}
+      : {}),
+    ...(process.env.FANTOM_SONIC_TESTNET_RPC && process.env.PRIVATE_KEY
+      ? {fantom_sonic_testnet: {url: process.env.FANTOM_SONIC_TESTNET_RPC, accounts: [process.env.PRIVATE_KEY]}}
+      : {}),
   },
   etherscan: {
     apiKey: process.env.ETHERSCAN_API_KEY,

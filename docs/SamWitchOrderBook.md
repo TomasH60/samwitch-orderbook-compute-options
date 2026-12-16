@@ -1,10 +1,12 @@
 # SamWitchOrderBook
 
-_Sam Witch (PaintSwap, Estfor Kingdom) &amp; 0xDoubleSharp_
+*Sam Witch (PaintSwap, Estfor Kingdom) &amp; 0xDoubleSharp*
 
 > SamWitchOrderBook (SWOB)
 
-This efficient ERC1155 order book is an upgradeable UUPS proxy contract. It has functions for bulk placing limit orders, cancelling limit orders, and claiming NFTs and tokens from filled or partially filled orders. It suppports ERC2981 royalties, and optional dev &amp; burn fees on successful trades.
+This efficient ERC1155 order book is an upgradeable UUPS proxy contract. It has functions for bulk placing         limit orders, cancelling limit orders, and claiming NFTs and tokens from filled or partially filled orders.         It suppports ERC2981 royalties, and optional dev &amp; burn fees on successful trades.
+
+
 
 ## Methods
 
@@ -14,33 +16,58 @@ This efficient ERC1155 order book is an upgradeable UUPS proxy contract. It has 
 function UPGRADE_INTERFACE_VERSION() external view returns (string)
 ```
 
+
+
+
+
+
 #### Returns
 
-| Name | Type   | Description |
-| ---- | ------ | ----------- |
-| \_0  | string | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | string | undefined |
 
 ### allOrdersAtPrice
 
 ```solidity
-function allOrdersAtPrice(enum ISamWitchOrderBook.OrderSide side, uint256 tokenId, uint72 price) external view returns (struct ISamWitchOrderBook.Order[])
+function allOrdersAtPrice(enum ISamWitchOrderBook.OrderSide side, address option, uint256 tokenId, uint72 price) external view returns (struct ISamWitchOrderBook.Order[])
 ```
 
 Get all orders at a specific price level
 
+
+
 #### Parameters
 
-| Name    | Type                              | Description                                   |
-| ------- | --------------------------------- | --------------------------------------------- |
-| side    | enum ISamWitchOrderBook.OrderSide | The side of the order book to get orders from |
-| tokenId | uint256                           | The token ID to get orders for                |
-| price   | uint72                            | The price level to get orders for             |
+| Name | Type | Description |
+|---|---|---|
+| side | enum ISamWitchOrderBook.OrderSide | The side of the order book to get orders from |
+| option | address | undefined |
+| tokenId | uint256 | The token ID to get orders for |
+| price | uint72 | The price level to get orders for |
 
 #### Returns
 
-| Name | Type                       | Description |
-| ---- | -------------------------- | ----------- |
-| \_0  | ISamWitchOrderBook.Order[] | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | ISamWitchOrderBook.Order[] | undefined |
+
+### bookVersion
+
+```solidity
+function bookVersion() external pure returns (uint256)
+```
+
+
+
+
+
+
+#### Returns
+
+| Name | Type | Description |
+|---|---|---|
+| _0 | uint256 | undefined |
 
 ### cancelAndMakeLimitOrders
 
@@ -48,13 +75,17 @@ Get all orders at a specific price level
 function cancelAndMakeLimitOrders(uint256[] orderIds, ISamWitchOrderBook.CancelOrder[] orders, ISamWitchOrderBook.LimitOrder[] newOrders) external nonpayable
 ```
 
+
+
+
+
 #### Parameters
 
-| Name      | Type                             | Description |
-| --------- | -------------------------------- | ----------- |
-| orderIds  | uint256[]                        | undefined   |
-| orders    | ISamWitchOrderBook.CancelOrder[] | undefined   |
-| newOrders | ISamWitchOrderBook.LimitOrder[]  | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| orderIds | uint256[] | undefined |
+| orders | ISamWitchOrderBook.CancelOrder[] | undefined |
+| newOrders | ISamWitchOrderBook.LimitOrder[] | undefined |
 
 ### cancelOrders
 
@@ -62,12 +93,16 @@ function cancelAndMakeLimitOrders(uint256[] orderIds, ISamWitchOrderBook.CancelO
 function cancelOrders(uint256[] orderIds, ISamWitchOrderBook.CancelOrder[] orders) external nonpayable
 ```
 
+
+
+
+
 #### Parameters
 
-| Name     | Type                             | Description |
-| -------- | -------------------------------- | ----------- |
-| orderIds | uint256[]                        | undefined   |
-| orders   | ISamWitchOrderBook.CancelOrder[] | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| orderIds | uint256[] | undefined |
+| orders | ISamWitchOrderBook.CancelOrder[] | undefined |
 
 ### claimAll
 
@@ -75,14 +110,16 @@ function cancelOrders(uint256[] orderIds, ISamWitchOrderBook.CancelOrder[] order
 function claimAll(uint256[] coinOrderIds, uint256[] nftOrderIds) external nonpayable
 ```
 
-Convience function to claim both tokens and nfts in filled or partially filled orders. Must be the maker of these orders.
+Convience function to claim both tokens and nfts in filled or partially filled orders.         Must be the maker of these orders.
+
+
 
 #### Parameters
 
-| Name         | Type      | Description                                   |
-| ------------ | --------- | --------------------------------------------- |
+| Name | Type | Description |
+|---|---|---|
 | coinOrderIds | uint256[] | Array of order IDs from which to claim tokens |
-| nftOrderIds  | uint256[] | Array of order IDs from which to claim NFTs   |
+| nftOrderIds | uint256[] | Array of order IDs from which to claim NFTs |
 
 ### claimNFTs
 
@@ -90,12 +127,14 @@ Convience function to claim both tokens and nfts in filled or partially filled o
 function claimNFTs(uint256[] orderIds) external nonpayable
 ```
 
-Claim NFTs associated with filled or partially filled orders Must be the maker of these orders.
+Claim NFTs associated with filled or partially filled orders         Must be the maker of these orders.
+
+
 
 #### Parameters
 
-| Name     | Type      | Description                                 |
-| -------- | --------- | ------------------------------------------- |
+| Name | Type | Description |
+|---|---|---|
 | orderIds | uint256[] | Array of order IDs from which to claim NFTs |
 
 ### claimTokens
@@ -104,12 +143,14 @@ Claim NFTs associated with filled or partially filled orders Must be the maker o
 function claimTokens(uint256[] orderIds) external nonpayable
 ```
 
-Claim tokens associated with filled or partially filled orders. Must be the maker of these orders.
+Claim tokens associated with filled or partially filled orders.         Must be the maker of these orders.
+
+
 
 #### Parameters
 
-| Name     | Type      | Description                                 |
-| -------- | --------- | ------------------------------------------- |
+| Name | Type | Description |
+|---|---|---|
 | orderIds | uint256[] | Array of order IDs from which to claim NFTs |
 
 ### getClaimableTokenInfo
@@ -118,118 +159,136 @@ Claim tokens associated with filled or partially filled orders. Must be the make
 function getClaimableTokenInfo(uint40 orderId) external view returns (struct ISamWitchOrderBook.ClaimableTokenInfo)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name    | Type   | Description |
-| ------- | ------ | ----------- |
-| orderId | uint40 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| orderId | uint40 | undefined |
 
 #### Returns
 
-| Name | Type                                  | Description |
-| ---- | ------------------------------------- | ----------- |
-| \_0  | ISamWitchOrderBook.ClaimableTokenInfo | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | ISamWitchOrderBook.ClaimableTokenInfo | undefined |
 
 ### getHighestBid
 
 ```solidity
-function getHighestBid(uint256 tokenId) external view returns (uint72)
+function getHighestBid(address option, uint256 tokenId) external view returns (uint72)
 ```
 
 Get the highest bid for a specific token ID
 
+
+
 #### Parameters
 
-| Name    | Type    | Description                             |
-| ------- | ------- | --------------------------------------- |
+| Name | Type | Description |
+|---|---|---|
+| option | address | undefined |
 | tokenId | uint256 | The token ID to get the highest bid for |
 
 #### Returns
 
-| Name | Type   | Description |
-| ---- | ------ | ----------- |
-| \_0  | uint72 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | uint72 | undefined |
 
 ### getLowestAsk
 
 ```solidity
-function getLowestAsk(uint256 tokenId) external view returns (uint72)
+function getLowestAsk(address option, uint256 tokenId) external view returns (uint72)
 ```
 
 Get the lowest ask for a specific token ID
 
+
+
 #### Parameters
 
-| Name    | Type    | Description                            |
-| ------- | ------- | -------------------------------------- |
+| Name | Type | Description |
+|---|---|---|
+| option | address | undefined |
 | tokenId | uint256 | The token ID to get the lowest ask for |
 
 #### Returns
 
-| Name | Type   | Description |
-| ---- | ------ | ----------- |
-| \_0  | uint72 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | uint72 | undefined |
 
 ### getNode
 
 ```solidity
-function getNode(enum ISamWitchOrderBook.OrderSide side, uint256 tokenId, uint72 price) external view returns (struct BokkyPooBahsRedBlackTreeLibrary.Node)
+function getNode(enum ISamWitchOrderBook.OrderSide side, address option, uint256 tokenId, uint72 price) external view returns (struct BokkyPooBahsRedBlackTreeLibrary.Node)
 ```
 
 Get the order book entry for a specific order ID
 
+
+
 #### Parameters
 
-| Name    | Type                              | Description                                      |
-| ------- | --------------------------------- | ------------------------------------------------ |
-| side    | enum ISamWitchOrderBook.OrderSide | The side of the order book to get the order from |
-| tokenId | uint256                           | The token ID to get the order for                |
-| price   | uint72                            | The price level to get the order for             |
+| Name | Type | Description |
+|---|---|---|
+| side | enum ISamWitchOrderBook.OrderSide | The side of the order book to get the order from |
+| option | address | undefined |
+| tokenId | uint256 | The token ID to get the order for |
+| price | uint72 | The price level to get the order for |
 
 #### Returns
 
-| Name | Type                                 | Description |
-| ---- | ------------------------------------ | ----------- |
-| \_0  | BokkyPooBahsRedBlackTreeLibrary.Node | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | BokkyPooBahsRedBlackTreeLibrary.Node | undefined |
 
 ### getTokenIdInfo
 
 ```solidity
-function getTokenIdInfo(uint256 tokenId) external view returns (struct ISamWitchOrderBook.TokenIdInfo)
+function getTokenIdInfo(address option, uint256 tokenId) external view returns (struct ISamWitchOrderBook.TokenIdInfo)
 ```
 
 Get the token ID info for a specific token ID
 
+
+
 #### Parameters
 
-| Name    | Type    | Description                      |
-| ------- | ------- | -------------------------------- |
+| Name | Type | Description |
+|---|---|---|
+| option | address | undefined |
 | tokenId | uint256 | The token ID to get the info for |
 
 #### Returns
 
-| Name | Type                           | Description |
-| ---- | ------------------------------ | ----------- |
-| \_0  | ISamWitchOrderBook.TokenIdInfo | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | ISamWitchOrderBook.TokenIdInfo | undefined |
 
 ### initialize
 
 ```solidity
-function initialize(contract IERC1155 nft, address token, address devAddr, uint16 devFee, uint8 burntFee, uint16 maxOrdersPerPrice) external nonpayable
+function initialize(address registry_, address token, address devAddr, uint16 devFee, uint8 burntFee, uint16 maxOrdersPerPrice) external nonpayable
 ```
 
 Initialize the contract as part of the proxy contract deployment
 
+
+
 #### Parameters
 
-| Name              | Type              | Description                                              |
-| ----------------- | ----------------- | -------------------------------------------------------- |
-| nft               | contract IERC1155 | Address of the nft                                       |
-| token             | address           | The quote token                                          |
-| devAddr           | address           | The address to receive trade fees                        |
-| devFee            | uint16            | The fee to send to the dev address (max 10%)             |
-| burntFee          | uint8             | The fee to burn (max 2.55%)                              |
-| maxOrdersPerPrice | uint16            | The maximum number of orders allowed at each price level |
+| Name | Type | Description |
+|---|---|---|
+| registry_ | address | Address authorized to register newly created option markets |
+| token | address | The quote token |
+| devAddr | address | The address to receive trade fees |
+| devFee | uint16 | The fee to send to the dev address (max 10%) |
+| burntFee | uint8 | The fee to burn (max 2.55%) |
+| maxOrdersPerPrice | uint16 | The maximum number of orders allowed at each price level |
 
 ### limitOrders
 
@@ -237,11 +296,37 @@ Initialize the contract as part of the proxy contract deployment
 function limitOrders(ISamWitchOrderBook.LimitOrder[] orders) external nonpayable
 ```
 
+
+
+
+
 #### Parameters
 
-| Name   | Type                            | Description |
-| ------ | ------------------------------- | ----------- |
-| orders | ISamWitchOrderBook.LimitOrder[] | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| orders | ISamWitchOrderBook.LimitOrder[] | undefined |
+
+### marketInfo
+
+```solidity
+function marketInfo(address option) external view returns (struct SamWitchOrderBook.MarketInfo)
+```
+
+
+
+
+
+#### Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| option | address | undefined |
+
+#### Returns
+
+| Name | Type | Description |
+|---|---|---|
+| _0 | SamWitchOrderBook.MarketInfo | undefined |
 
 ### marketOrder
 
@@ -249,11 +334,32 @@ function limitOrders(ISamWitchOrderBook.LimitOrder[] orders) external nonpayable
 function marketOrder(ISamWitchOrderBook.MarketOrder order) external nonpayable
 ```
 
+
+
+
+
 #### Parameters
 
-| Name  | Type                           | Description |
-| ----- | ------------------------------ | ----------- |
-| order | ISamWitchOrderBook.MarketOrder | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| order | ISamWitchOrderBook.MarketOrder | undefined |
+
+### nextOrderId
+
+```solidity
+function nextOrderId() external view returns (uint40)
+```
+
+
+
+
+
+
+#### Returns
+
+| Name | Type | Description |
+|---|---|---|
+| _0 | uint40 | undefined |
 
 ### nftsClaimable
 
@@ -263,39 +369,44 @@ function nftsClaimable(uint40[] orderIds) external view returns (uint256[] amoun
 
 Get the amount of NFTs claimable for these orders
 
+
+
 #### Parameters
 
-| Name     | Type     | Description                                 |
-| -------- | -------- | ------------------------------------------- |
+| Name | Type | Description |
+|---|---|---|
 | orderIds | uint40[] | The order IDs to get the claimable NFTs for |
 
 #### Returns
 
-| Name    | Type      | Description |
-| ------- | --------- | ----------- |
-| amounts | uint256[] | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| amounts | uint256[] | undefined |
 
 ### nodeExists
 
 ```solidity
-function nodeExists(enum ISamWitchOrderBook.OrderSide side, uint256 tokenId, uint72 price) external view returns (bool)
+function nodeExists(enum ISamWitchOrderBook.OrderSide side, address option, uint256 tokenId, uint72 price) external view returns (bool)
 ```
 
 Check if the node exists
 
+
+
 #### Parameters
 
-| Name    | Type                              | Description                                      |
-| ------- | --------------------------------- | ------------------------------------------------ |
-| side    | enum ISamWitchOrderBook.OrderSide | The side of the order book to get the order from |
-| tokenId | uint256                           | The token ID to get the order for                |
-| price   | uint72                            | The price level to get the order for             |
+| Name | Type | Description |
+|---|---|---|
+| side | enum ISamWitchOrderBook.OrderSide | The side of the order book to get the order from |
+| option | address | undefined |
+| tokenId | uint256 | The token ID to get the order for |
+| price | uint72 | The price level to get the order for |
 
 #### Returns
 
 | Name | Type | Description |
-| ---- | ---- | ----------- |
-| \_0  | bool | undefined   |
+|---|---|---|
+| _0 | bool | undefined |
 
 ### onERC1155BatchReceived
 
@@ -303,21 +414,25 @@ Check if the node exists
 function onERC1155BatchReceived(address, address, uint256[], uint256[], bytes) external nonpayable returns (bytes4)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name | Type      | Description |
-| ---- | --------- | ----------- |
-| \_0  | address   | undefined   |
-| \_1  | address   | undefined   |
-| \_2  | uint256[] | undefined   |
-| \_3  | uint256[] | undefined   |
-| \_4  | bytes     | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | address | undefined |
+| _1 | address | undefined |
+| _2 | uint256[] | undefined |
+| _3 | uint256[] | undefined |
+| _4 | bytes | undefined |
 
 #### Returns
 
-| Name | Type   | Description |
-| ---- | ------ | ----------- |
-| \_0  | bytes4 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | bytes4 | undefined |
 
 ### onERC1155Received
 
@@ -325,21 +440,25 @@ function onERC1155BatchReceived(address, address, uint256[], uint256[], bytes) e
 function onERC1155Received(address, address, uint256, uint256, bytes) external nonpayable returns (bytes4)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name | Type    | Description |
-| ---- | ------- | ----------- |
-| \_0  | address | undefined   |
-| \_1  | address | undefined   |
-| \_2  | uint256 | undefined   |
-| \_3  | uint256 | undefined   |
-| \_4  | bytes   | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | address | undefined |
+| _1 | address | undefined |
+| _2 | uint256 | undefined |
+| _3 | uint256 | undefined |
+| _4 | bytes | undefined |
 
 #### Returns
 
-| Name | Type   | Description |
-| ---- | ------ | ----------- |
-| \_0  | bytes4 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | bytes4 | undefined |
 
 ### owner
 
@@ -347,13 +466,16 @@ function onERC1155Received(address, address, uint256, uint256, bytes) external n
 function owner() external view returns (address)
 ```
 
-_Returns the address of the current owner._
+
+
+*Returns the address of the current owner.*
+
 
 #### Returns
 
-| Name | Type    | Description |
-| ---- | ------- | ----------- |
-| \_0  | address | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | address | undefined |
 
 ### proxiableUUID
 
@@ -361,13 +483,83 @@ _Returns the address of the current owner._
 function proxiableUUID() external view returns (bytes32)
 ```
 
-_Implementation of the ERC-1822 {proxiableUUID} function. This returns the storage slot used by the implementation. It is used to validate the implementation&#39;s compatibility when performing an upgrade. IMPORTANT: A proxy pointing at a proxiable contract should not be considered proxiable itself, because this risks bricking a proxy that upgrades to it, by delegating to itself until out of gas. Thus it is critical that this function revert if invoked through a proxy. This is guaranteed by the `notDelegated` modifier._
+
+
+*Implementation of the ERC-1822 {proxiableUUID} function. This returns the storage slot used by the implementation. It is used to validate the implementation&#39;s compatibility when performing an upgrade. IMPORTANT: A proxy pointing at a proxiable contract should not be considered proxiable itself, because this risks bricking a proxy that upgrades to it, by delegating to itself until out of gas. Thus it is critical that this function revert if invoked through a proxy. This is guaranteed by the `notDelegated` modifier.*
+
 
 #### Returns
 
-| Name | Type    | Description |
-| ---- | ------- | ----------- |
-| \_0  | bytes32 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| _0 | bytes32 | undefined |
+
+### quoteToken
+
+```solidity
+function quoteToken() external view returns (address)
+```
+
+
+
+
+
+
+#### Returns
+
+| Name | Type | Description |
+|---|---|---|
+| _0 | address | undefined |
+
+### registerMarket
+
+```solidity
+function registerMarket(address option, uint64 tradingEnd) external nonpayable
+```
+
+
+
+
+
+#### Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| option | address | undefined |
+| tradingEnd | uint64 | undefined |
+
+### registerOffer
+
+```solidity
+function registerOffer(uint256 tokenId) external nonpayable
+```
+
+A registered market announces an immutable offer created during minting.
+
+
+
+#### Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| tokenId | uint256 | undefined |
+
+### registry
+
+```solidity
+function registry() external view returns (address)
+```
+
+
+
+
+
+
+#### Returns
+
+| Name | Type | Description |
+|---|---|---|
+| _0 | address | undefined |
 
 ### renounceOwnership
 
@@ -375,7 +567,10 @@ _Implementation of the ERC-1822 {proxiableUUID} function. This returns the stora
 function renounceOwnership() external nonpayable
 ```
 
-_Leaves the contract without owner. It will not be possible to call `onlyOwner` functions. Can only be called by the current owner. NOTE: Renouncing ownership will leave the contract without an owner, thereby disabling any functionality that is only available to the owner._
+
+
+*Leaves the contract without owner. It will not be possible to call `onlyOwner` functions. Can only be called by the current owner. NOTE: Renouncing ownership will leave the contract without an owner, thereby disabling any functionality that is only available to the owner.*
+
 
 ### setFees
 
@@ -385,13 +580,15 @@ function setFees(address devAddr, uint16 devFee, uint8 burntFee) external nonpay
 
 Set the fees for the contract
 
+
+
 #### Parameters
 
-| Name     | Type    | Description                                  |
-| -------- | ------- | -------------------------------------------- |
-| devAddr  | address | The address to receive trade fees            |
-| devFee   | uint16  | The fee to send to the dev address (max 10%) |
-| burntFee | uint8   | The fee to burn (max 2%)                     |
+| Name | Type | Description |
+|---|---|---|
+| devAddr | address | The address to receive trade fees |
+| devFee | uint16 | The fee to send to the dev address (max 10%) |
+| burntFee | uint8 | The fee to burn (max 2%) |
 
 ### setMaxOrdersPerPrice
 
@@ -401,24 +598,31 @@ function setMaxOrdersPerPrice(uint16 maxOrdersPerPrice) external nonpayable
 
 Set the maximum amount of orders allowed at a specific price level
 
+
+
 #### Parameters
 
-| Name              | Type   | Description                                                        |
-| ----------------- | ------ | ------------------------------------------------------------------ |
+| Name | Type | Description |
+|---|---|---|
 | maxOrdersPerPrice | uint16 | The new maximum amount of orders allowed at a specific price level |
 
 ### setTokenIdInfos
 
 ```solidity
-function setTokenIdInfos(uint256[] tokenIds, ISamWitchOrderBook.TokenIdInfo[] tokenIdInfos) external nonpayable
+function setTokenIdInfos(address option, uint256[] tokenIds, ISamWitchOrderBook.TokenIdInfo[] tokenIdInfos) external nonpayable
 ```
+
+
+
+
 
 #### Parameters
 
-| Name         | Type                             | Description |
-| ------------ | -------------------------------- | ----------- |
-| tokenIds     | uint256[]                        | undefined   |
-| tokenIdInfos | ISamWitchOrderBook.TokenIdInfo[] | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| option | address | undefined |
+| tokenIds | uint256[] | undefined |
+| tokenIdInfos | ISamWitchOrderBook.TokenIdInfo[] | undefined |
 
 ### supportsInterface
 
@@ -426,19 +630,21 @@ function setTokenIdInfos(uint256[] tokenIds, ISamWitchOrderBook.TokenIdInfo[] to
 function supportsInterface(bytes4 interfaceId) external view returns (bool)
 ```
 
-_See {IERC165-supportsInterface}._
+
+
+*See {IERC165-supportsInterface}.*
 
 #### Parameters
 
-| Name        | Type   | Description |
-| ----------- | ------ | ----------- |
-| interfaceId | bytes4 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| interfaceId | bytes4 | undefined |
 
 #### Returns
 
 | Name | Type | Description |
-| ---- | ---- | ----------- |
-| \_0  | bool | undefined   |
+|---|---|---|
+| _0 | bool | undefined |
 
 ### tokensClaimable
 
@@ -448,17 +654,19 @@ function tokensClaimable(uint40[] orderIds) external view returns (uint256 amoun
 
 Get the amount of tokens claimable for these orders
 
+
+
 #### Parameters
 
-| Name     | Type     | Description                                             |
-| -------- | -------- | ------------------------------------------------------- |
+| Name | Type | Description |
+|---|---|---|
 | orderIds | uint40[] | The order IDs of which to find the claimable tokens for |
 
 #### Returns
 
-| Name   | Type    | Description |
-| ------ | ------- | ----------- |
-| amount | uint256 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| amount | uint256 | undefined |
 
 ### transferOwnership
 
@@ -466,21 +674,31 @@ Get the amount of tokens claimable for these orders
 function transferOwnership(address newOwner) external nonpayable
 ```
 
-_Transfers ownership of the contract to a new account (`newOwner`). Can only be called by the current owner._
+
+
+*Transfers ownership of the contract to a new account (`newOwner`). Can only be called by the current owner.*
 
 #### Parameters
 
-| Name     | Type    | Description |
-| -------- | ------- | ----------- |
-| newOwner | address | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| newOwner | address | undefined |
 
 ### updateRoyaltyFee
 
 ```solidity
-function updateRoyaltyFee() external nonpayable
+function updateRoyaltyFee(address option) external nonpayable
 ```
 
-When the \_nft royalty changes this updates the fee and recipient. Assumes all token ids have the same royalty
+Updates royalty terms for one market. Assumes its token IDs share royalty terms.
+
+
+
+#### Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| option | address | undefined |
 
 ### upgradeToAndCall
 
@@ -488,48 +706,62 @@ When the \_nft royalty changes this updates the fee and recipient. Assumes all t
 function upgradeToAndCall(address newImplementation, bytes data) external payable
 ```
 
-_Upgrade the implementation of the proxy to `newImplementation`, and subsequently execute the function call encoded in `data`. Calls {\_authorizeUpgrade}. Emits an {Upgraded} event._
+
+
+*Upgrade the implementation of the proxy to `newImplementation`, and subsequently execute the function call encoded in `data`. Calls {_authorizeUpgrade}. Emits an {Upgraded} event.*
 
 #### Parameters
 
-| Name              | Type    | Description |
-| ----------------- | ------- | ----------- |
-| newImplementation | address | undefined   |
-| data              | bytes   | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| newImplementation | address | undefined |
+| data | bytes | undefined |
+
+
 
 ## Events
 
 ### AddedToBook
 
 ```solidity
-event AddedToBook(address maker, enum ISamWitchOrderBook.OrderSide side, uint256 orderId, uint256 tokenId, uint256 price, uint256 quantity)
+event AddedToBook(address maker, enum ISamWitchOrderBook.OrderSide side, uint256 orderId, address option, uint256 tokenId, uint256 price, uint256 quantity)
 ```
+
+
+
+
 
 #### Parameters
 
-| Name     | Type                              | Description |
-| -------- | --------------------------------- | ----------- |
-| maker    | address                           | undefined   |
-| side     | enum ISamWitchOrderBook.OrderSide | undefined   |
-| orderId  | uint256                           | undefined   |
-| tokenId  | uint256                           | undefined   |
-| price    | uint256                           | undefined   |
-| quantity | uint256                           | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| maker  | address | undefined |
+| side  | enum ISamWitchOrderBook.OrderSide | undefined |
+| orderId  | uint256 | undefined |
+| option  | address | undefined |
+| tokenId  | uint256 | undefined |
+| price  | uint256 | undefined |
+| quantity  | uint256 | undefined |
 
 ### ClaimedNFTs
 
 ```solidity
-event ClaimedNFTs(address user, uint256[] orderIds, uint256[] tokenIds, uint256[] amounts)
+event ClaimedNFTs(address user, uint256[] orderIds, address[] options, uint256[] tokenIds, uint256[] amounts)
 ```
+
+
+
+
 
 #### Parameters
 
-| Name     | Type      | Description |
-| -------- | --------- | ----------- |
-| user     | address   | undefined   |
-| orderIds | uint256[] | undefined   |
-| tokenIds | uint256[] | undefined   |
-| amounts  | uint256[] | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| user  | address | undefined |
+| orderIds  | uint256[] | undefined |
+| options  | address[] | undefined |
+| tokenIds  | uint256[] | undefined |
+| amounts  | uint256[] | undefined |
 
 ### ClaimedTokens
 
@@ -537,29 +769,38 @@ event ClaimedNFTs(address user, uint256[] orderIds, uint256[] tokenIds, uint256[
 event ClaimedTokens(address user, uint256[] orderIds, uint256 amount)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name     | Type      | Description |
-| -------- | --------- | ----------- |
-| user     | address   | undefined   |
-| orderIds | uint256[] | undefined   |
-| amount   | uint256   | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| user  | address | undefined |
+| orderIds  | uint256[] | undefined |
+| amount  | uint256 | undefined |
 
 ### FailedToAddToBook
 
 ```solidity
-event FailedToAddToBook(address maker, enum ISamWitchOrderBook.OrderSide side, uint256 tokenId, uint256 price, uint256 quantity)
+event FailedToAddToBook(address maker, enum ISamWitchOrderBook.OrderSide side, address option, uint256 tokenId, uint256 price, uint256 quantity)
 ```
+
+
+
+
 
 #### Parameters
 
-| Name     | Type                              | Description |
-| -------- | --------------------------------- | ----------- |
-| maker    | address                           | undefined   |
-| side     | enum ISamWitchOrderBook.OrderSide | undefined   |
-| tokenId  | uint256                           | undefined   |
-| price    | uint256                           | undefined   |
-| quantity | uint256                           | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| maker  | address | undefined |
+| side  | enum ISamWitchOrderBook.OrderSide | undefined |
+| option  | address | undefined |
+| tokenId  | uint256 | undefined |
+| price  | uint256 | undefined |
+| quantity  | uint256 | undefined |
 
 ### Initialized
 
@@ -567,13 +808,33 @@ event FailedToAddToBook(address maker, enum ISamWitchOrderBook.OrderSide side, u
 event Initialized(uint64 version)
 ```
 
-_Triggered when the contract has been initialized or reinitialized._
+
+
+*Triggered when the contract has been initialized or reinitialized.*
 
 #### Parameters
 
-| Name    | Type   | Description |
-| ------- | ------ | ----------- |
-| version | uint64 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| version  | uint64 | undefined |
+
+### MarketRegistered
+
+```solidity
+event MarketRegistered(address indexed option, uint64 expiry, uint64 tradingEnd)
+```
+
+
+
+
+
+#### Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| option `indexed` | address | undefined |
+| expiry  | uint64 | undefined |
+| tradingEnd  | uint64 | undefined |
 
 ### OrdersCancelled
 
@@ -581,12 +842,16 @@ _Triggered when the contract has been initialized or reinitialized._
 event OrdersCancelled(address maker, uint256[] orderIds)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name     | Type      | Description |
-| -------- | --------- | ----------- |
-| maker    | address   | undefined   |
-| orderIds | uint256[] | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| maker  | address | undefined |
+| orderIds  | uint256[] | undefined |
 
 ### OrdersMatched
 
@@ -594,13 +859,17 @@ event OrdersCancelled(address maker, uint256[] orderIds)
 event OrdersMatched(address taker, uint256[] orderIds, uint256[] quantities)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name       | Type      | Description |
-| ---------- | --------- | ----------- |
-| taker      | address   | undefined   |
-| orderIds   | uint256[] | undefined   |
-| quantities | uint256[] | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| taker  | address | undefined |
+| orderIds  | uint256[] | undefined |
+| quantities  | uint256[] | undefined |
 
 ### OwnershipTransferred
 
@@ -608,12 +877,16 @@ event OrdersMatched(address taker, uint256[] orderIds, uint256[] quantities)
 event OwnershipTransferred(address indexed previousOwner, address indexed newOwner)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name                    | Type    | Description |
-| ----------------------- | ------- | ----------- |
-| previousOwner `indexed` | address | undefined   |
-| newOwner `indexed`      | address | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| previousOwner `indexed` | address | undefined |
+| newOwner `indexed` | address | undefined |
 
 ### SetFees
 
@@ -621,13 +894,17 @@ event OwnershipTransferred(address indexed previousOwner, address indexed newOwn
 event SetFees(address devAddr, uint256 devFee, uint256 burntFee)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name     | Type    | Description |
-| -------- | ------- | ----------- |
-| devAddr  | address | undefined   |
-| devFee   | uint256 | undefined   |
-| burntFee | uint256 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| devAddr  | address | undefined |
+| devFee  | uint256 | undefined |
+| burntFee  | uint256 | undefined |
 
 ### SetMaxOrdersPerPriceLevel
 
@@ -635,24 +912,33 @@ event SetFees(address devAddr, uint256 devFee, uint256 burntFee)
 event SetMaxOrdersPerPriceLevel(uint256 maxOrdesrsPerPrice)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name               | Type    | Description |
-| ------------------ | ------- | ----------- |
-| maxOrdesrsPerPrice | uint256 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| maxOrdesrsPerPrice  | uint256 | undefined |
 
 ### SetTokenIdInfos
 
 ```solidity
-event SetTokenIdInfos(uint256[] tokenIds, ISamWitchOrderBook.TokenIdInfo[] tokenInfos)
+event SetTokenIdInfos(address option, uint256[] tokenIds, ISamWitchOrderBook.TokenIdInfo[] tokenInfos)
 ```
+
+
+
+
 
 #### Parameters
 
-| Name       | Type                             | Description |
-| ---------- | -------------------------------- | ----------- |
-| tokenIds   | uint256[]                        | undefined   |
-| tokenInfos | ISamWitchOrderBook.TokenIdInfo[] | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| option  | address | undefined |
+| tokenIds  | uint256[] | undefined |
+| tokenInfos  | ISamWitchOrderBook.TokenIdInfo[] | undefined |
 
 ### Upgraded
 
@@ -660,13 +946,17 @@ event SetTokenIdInfos(uint256[] tokenIds, ISamWitchOrderBook.TokenIdInfo[] token
 event Upgraded(address indexed implementation)
 ```
 
-_Emitted when the implementation is upgraded._
+
+
+*Emitted when the implementation is upgraded.*
 
 #### Parameters
 
-| Name                     | Type    | Description |
-| ------------------------ | ------- | ----------- |
-| implementation `indexed` | address | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| implementation `indexed` | address | undefined |
+
+
 
 ## Errors
 
@@ -676,13 +966,15 @@ _Emitted when the implementation is upgraded._
 error AddressEmptyCode(address target)
 ```
 
-_There&#39;s no code at `target` (it is not a contract)._
+
+
+*There&#39;s no code at `target` (it is not a contract).*
 
 #### Parameters
 
-| Name   | Type    | Description |
-| ------ | ------- | ----------- |
-| target | address | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| target | address | undefined |
 
 ### ClaimingTooManyOrders
 
@@ -690,11 +982,21 @@ _There&#39;s no code at `target` (it is not a contract)._
 error ClaimingTooManyOrders()
 ```
 
+
+
+
+
+
 ### DevFeeNotSet
 
 ```solidity
 error DevFeeNotSet()
 ```
+
+
+
+
+
 
 ### DevFeeTooHigh
 
@@ -702,19 +1004,26 @@ error DevFeeNotSet()
 error DevFeeTooHigh()
 ```
 
+
+
+
+
+
 ### ERC1967InvalidImplementation
 
 ```solidity
 error ERC1967InvalidImplementation(address implementation)
 ```
 
-_The `implementation` of the proxy is invalid._
+
+
+*The `implementation` of the proxy is invalid.*
 
 #### Parameters
 
-| Name           | Type    | Description |
-| -------------- | ------- | ----------- |
-| implementation | address | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| implementation | address | undefined |
 
 ### ERC1967NonPayable
 
@@ -722,7 +1031,10 @@ _The `implementation` of the proxy is invalid._
 error ERC1967NonPayable()
 ```
 
-_An upgrade function sees `msg.value &gt; 0` that may be lost._
+
+
+*An upgrade function sees `msg.value &gt; 0` that may be lost.*
+
 
 ### FailedCall
 
@@ -730,7 +1042,10 @@ _An upgrade function sees `msg.value &gt; 0` that may be lost._
 error FailedCall()
 ```
 
-_A call to an address target failed. The target may have reverted._
+
+
+*A call to an address target failed. The target may have reverted.*
+
 
 ### FailedToTakeFromBook
 
@@ -738,14 +1053,18 @@ _A call to an address target failed. The target may have reverted._
 error FailedToTakeFromBook(address taker, enum ISamWitchOrderBook.OrderSide side, uint256 tokenId, uint256 quantityRemaining)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name              | Type                              | Description |
-| ----------------- | --------------------------------- | ----------- |
-| taker             | address                           | undefined   |
-| side              | enum ISamWitchOrderBook.OrderSide | undefined   |
-| tokenId           | uint256                           | undefined   |
-| quantityRemaining | uint256                           | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| taker | address | undefined |
+| side | enum ISamWitchOrderBook.OrderSide | undefined |
+| tokenId | uint256 | undefined |
+| quantityRemaining | uint256 | undefined |
 
 ### InvalidInitialization
 
@@ -753,7 +1072,37 @@ error FailedToTakeFromBook(address taker, enum ISamWitchOrderBook.OrderSide side
 error InvalidInitialization()
 ```
 
-_The contract is already initialized._
+
+
+*The contract is already initialized.*
+
+
+### InvalidMarket
+
+```solidity
+error InvalidMarket()
+```
+
+
+
+
+
+
+### InvalidTokenId
+
+```solidity
+error InvalidTokenId(uint256 tokenId)
+```
+
+
+
+
+
+#### Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| tokenId | uint256 | undefined |
 
 ### KeyCannotBeZero
 
@@ -761,11 +1110,21 @@ _The contract is already initialized._
 error KeyCannotBeZero()
 ```
 
+
+
+
+
+
 ### KeyDoesntExist
 
 ```solidity
 error KeyDoesntExist()
 ```
+
+
+
+
+
 
 ### LengthMismatch
 
@@ -773,11 +1132,21 @@ error KeyDoesntExist()
 error LengthMismatch()
 ```
 
+
+
+
+
+
 ### MaxOrdersNotMultipleOfOrdersInSegment
 
 ```solidity
 error MaxOrdersNotMultipleOfOrdersInSegment()
 ```
+
+
+
+
+
 
 ### NoQuantity
 
@@ -785,11 +1154,21 @@ error MaxOrdersNotMultipleOfOrdersInSegment()
 error NoQuantity()
 ```
 
+
+
+
+
+
 ### NotERC1155
 
 ```solidity
 error NotERC1155()
 ```
+
+
+
+
+
 
 ### NotInitializing
 
@@ -797,7 +1176,10 @@ error NotERC1155()
 error NotInitializing()
 ```
 
-_The contract is not initializing._
+
+
+*The contract is not initializing.*
+
 
 ### NotMaker
 
@@ -805,11 +1187,32 @@ _The contract is not initializing._
 error NotMaker()
 ```
 
+
+
+
+
+
+### NotRegistry
+
+```solidity
+error NotRegistry()
+```
+
+
+
+
+
+
 ### NothingToClaim
 
 ```solidity
 error NothingToClaim()
 ```
+
+
+
+
+
 
 ### OrderNotFound
 
@@ -817,12 +1220,16 @@ error NothingToClaim()
 error OrderNotFound(uint256 orderId, uint256 price)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name    | Type    | Description |
-| ------- | ------- | ----------- |
-| orderId | uint256 | undefined   |
-| price   | uint256 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| orderId | uint256 | undefined |
+| price | uint256 | undefined |
 
 ### OrderNotFoundInTree
 
@@ -830,12 +1237,16 @@ error OrderNotFound(uint256 orderId, uint256 price)
 error OrderNotFoundInTree(uint256 orderId, uint256 price)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name    | Type    | Description |
-| ------- | ------- | ----------- |
-| orderId | uint256 | undefined   |
-| price   | uint256 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| orderId | uint256 | undefined |
+| price | uint256 | undefined |
 
 ### OwnableInvalidOwner
 
@@ -843,13 +1254,15 @@ error OrderNotFoundInTree(uint256 orderId, uint256 price)
 error OwnableInvalidOwner(address owner)
 ```
 
-_The owner is not a valid owner account. (eg. `address(0)`)_
+
+
+*The owner is not a valid owner account. (eg. `address(0)`)*
 
 #### Parameters
 
-| Name  | Type    | Description |
-| ----- | ------- | ----------- |
-| owner | address | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| owner | address | undefined |
 
 ### OwnableUnauthorizedAccount
 
@@ -857,13 +1270,15 @@ _The owner is not a valid owner account. (eg. `address(0)`)_
 error OwnableUnauthorizedAccount(address account)
 ```
 
-_The caller account is not authorized to perform an operation._
+
+
+*The caller account is not authorized to perform an operation.*
 
 #### Parameters
 
-| Name    | Type    | Description |
-| ------- | ------- | ----------- |
-| account | address | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| account | address | undefined |
 
 ### PriceNotMultipleOfTick
 
@@ -871,11 +1286,15 @@ _The caller account is not authorized to perform an operation._
 error PriceNotMultipleOfTick(uint256 tick)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name | Type    | Description |
-| ---- | ------- | ----------- |
-| tick | uint256 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| tick | uint256 | undefined |
 
 ### PriceZero
 
@@ -883,13 +1302,32 @@ error PriceNotMultipleOfTick(uint256 tick)
 error PriceZero()
 ```
 
+
+
+
+
+
+### PrimarySaleToSeller
+
+```solidity
+error PrimarySaleToSeller()
+```
+
+
+
+
+
+
 ### ReentrancyGuardReentrantCall
 
 ```solidity
 error ReentrancyGuardReentrantCall()
 ```
 
-_Unauthorized reentrant call._
+
+
+*Unauthorized reentrant call.*
+
 
 ### SafeCastOverflowedUintDowncast
 
@@ -897,14 +1335,16 @@ _Unauthorized reentrant call._
 error SafeCastOverflowedUintDowncast(uint8 bits, uint256 value)
 ```
 
-_Value doesn&#39;t fit in an uint of `bits` size._
+
+
+*Value doesn&#39;t fit in an uint of `bits` size.*
 
 #### Parameters
 
-| Name  | Type    | Description |
-| ----- | ------- | ----------- |
-| bits  | uint8   | undefined   |
-| value | uint256 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| bits | uint8 | undefined |
+| value | uint256 | undefined |
 
 ### SafeERC20FailedOperation
 
@@ -912,13 +1352,15 @@ _Value doesn&#39;t fit in an uint of `bits` size._
 error SafeERC20FailedOperation(address token)
 ```
 
-_An operation with an ERC-20 token failed._
+
+
+*An operation with an ERC-20 token failed.*
 
 #### Parameters
 
-| Name  | Type    | Description |
-| ----- | ------- | ----------- |
-| token | address | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| token | address | undefined |
 
 ### TickCannotBeChanged
 
@@ -926,17 +1368,26 @@ _An operation with an ERC-20 token failed._
 error TickCannotBeChanged()
 ```
 
+
+
+
+
+
 ### TokenDoesntExist
 
 ```solidity
 error TokenDoesntExist(uint256 tokenId)
 ```
 
+
+
+
+
 #### Parameters
 
-| Name    | Type    | Description |
-| ------- | ------- | ----------- |
-| tokenId | uint256 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| tokenId | uint256 | undefined |
 
 ### TooManyOrdersHit
 
@@ -944,11 +1395,37 @@ error TokenDoesntExist(uint256 tokenId)
 error TooManyOrdersHit()
 ```
 
+
+
+
+
+
 ### TotalCostConditionNotMet
 
 ```solidity
 error TotalCostConditionNotMet()
 ```
+
+
+
+
+
+
+### TradingClosed
+
+```solidity
+error TradingClosed(address option)
+```
+
+
+
+
+
+#### Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| option | address | undefined |
 
 ### UUPSUnauthorizedCallContext
 
@@ -956,7 +1433,10 @@ error TotalCostConditionNotMet()
 error UUPSUnauthorizedCallContext()
 ```
 
-_The call is from an unauthorized context._
+
+
+*The call is from an unauthorized context.*
+
 
 ### UUPSUnsupportedProxiableUUID
 
@@ -964,16 +1444,52 @@ _The call is from an unauthorized context._
 error UUPSUnsupportedProxiableUUID(bytes32 slot)
 ```
 
-_The storage `slot` is unsupported as a UUID._
+
+
+*The storage `slot` is unsupported as a UUID.*
 
 #### Parameters
 
-| Name | Type    | Description |
-| ---- | ------- | ----------- |
-| slot | bytes32 | undefined   |
+| Name | Type | Description |
+|---|---|---|
+| slot | bytes32 | undefined |
+
+### UnregisteredMarket
+
+```solidity
+error UnregisteredMarket(address option)
+```
+
+
+
+
+
+#### Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| option | address | undefined |
+
+### WrongClaimType
+
+```solidity
+error WrongClaimType()
+```
+
+
+
+
+
 
 ### ZeroAddress
 
 ```solidity
 error ZeroAddress()
 ```
+
+
+
+
+
+
+

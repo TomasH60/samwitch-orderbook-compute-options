@@ -1,26 +1,15 @@
 import {ethers} from "hardhat";
-import {swobAddress} from "./helpers";
 
 async function main() {
-  const [owner] = await ethers.getSigners();
-  console.log(
-    `Setting token id infos with the account: ${owner.address} on chain id: ${(await ethers.provider.getNetwork()).chainId}`,
-  );
-
-  const samWitchOrderBook = await ethers.getContractAt("SamWitchOrderBook", swobAddress);
-  const tokenId = 2816;
-  const tick = ethers.parseEther("0.00001");
-  const tx = await samWitchOrderBook.setTokenIdInfos(
-    [tokenId, tokenId + 1, tokenId + 2],
-    [
-      {tick, minQuantity: 3},
-      {tick, minQuantity: 4},
-      {tick, minQuantity: 5},
-    ],
-    {gasLimit: 1000000},
-  );
-  await tx.wait();
-  console.log("orderBook.setTokenIdInfos");
+  const bookAddress = process.env.ORDERBOOK_ADDRESS;
+  const option = process.env.OPTION_ADDRESS;
+  if (!bookAddress || !option) throw new Error("Set ORDERBOOK_ADDRESS and OPTION_ADDRESS");
+  const tokenId = BigInt(process.env.TOKEN_ID ?? "0");
+  const tick = BigInt(process.env.PRICE_TICK ?? "1");
+  const minQuantity = BigInt(process.env.MIN_QUANTITY ?? "1");
+  const book = await ethers.getContractAt("SamWitchOrderBook", bookAddress);
+  await (await book.setTokenIdInfos(option, [tokenId], [{tick, minQuantity}])).wait();
+  console.log("Configured", option, "token ID", tokenId.toString());
 }
 
 main().catch((error) => {

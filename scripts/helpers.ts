@@ -12,7 +12,7 @@ export const verifyContracts = async (addresses: string[], args: any[][] = []) =
   console.log("Verified all contracts");
 };
 
-export const swobAddress = "0x4E9cBCB9Ac26c80E55804535A5112aB54d77e75d";
+export const swobAddress = process.env.ORDERBOOK_ADDRESS ?? "";
 
 export enum OrderSide {
   Buy,

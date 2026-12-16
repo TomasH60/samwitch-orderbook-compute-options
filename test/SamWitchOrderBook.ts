@@ -1,3 +1,4 @@
+import {getBookFactory} from "../scripts/bookFactory";
 import {loadFixture} from "@nomicfoundation/hardhat-toolbox/network-helpers";
 import {ethers, upgrades} from "hardhat";
 import {expect} from "chai";
@@ -5,21 +6,27 @@ import {ISamWitchOrderBook, SamWitchOrderBook} from "../typechain-types";
 import {OrderSide} from "../scripts/helpers";
 
 describe("SamWitchOrderBook", function () {
+  let marketAddress: string;
   async function deployContractsFixture() {
     const [owner, alice, bob, charlie, dev, erin, frank, royaltyRecipient] = await ethers.getSigners();
 
     const coins = await ethers.deployContract("TestERC20");
     const erc1155 = await ethers.deployContract("TestERC1155", [royaltyRecipient.address]);
+    marketAddress = await erc1155.getAddress();
+    await erc1155.setMarketTerms(await coins.getAddress(), 18446744073709551615n, 1000000);
 
     const maxOrdersPerPrice = 100;
-    const OrderBook = await ethers.getContractFactory("SamWitchOrderBook");
+    const OrderBook = await getBookFactory();
     const orderBook = (await upgrades.deployProxy(
       OrderBook,
-      [await erc1155.getAddress(), await coins.getAddress(), dev.address, 30, 30, maxOrdersPerPrice],
+      [owner.address, await coins.getAddress(), dev.address, 30, 30, maxOrdersPerPrice],
       {
         kind: "uups",
+        unsafeAllow: ["external-library-linking"],
       },
     )) as unknown as SamWitchOrderBook;
+
+    await orderBook.registerMarket(marketAddress, 18446744073709551614n);
 
     const initialCoins = 100000000000;
     await coins.mint(owner, initialCoins);
@@ -38,7 +45,7 @@ describe("SamWitchOrderBook", function () {
 
     const tick = 1;
     const minQuantity = 1;
-    await orderBook.setTokenIdInfos([tokenId], [{tick, minQuantity}]);
+    await orderBook.setTokenIdInfos(marketAddress, [tokenId], [{tick, minQuantity}]);
 
     return {
       orderBook,
@@ -62,18 +69,19 @@ describe("SamWitchOrderBook", function () {
   }
 
   it("Initialize function constraints", async function () {
-    const {dev, coins, erc1155} = await loadFixture(deployContractsFixture);
+    const {owner, dev, coins, erc1155} = await loadFixture(deployContractsFixture);
 
     const maxOrdersPerPrice = 100;
-    const OrderBook = await ethers.getContractFactory("SamWitchOrderBook");
+    const OrderBook = await getBookFactory();
     let devFee = 0;
     let burntFee = 30;
     await expect(
       upgrades.deployProxy(
         OrderBook,
-        [await erc1155.getAddress(), await coins.getAddress(), dev.address, devFee, burntFee, maxOrdersPerPrice],
+        [owner.address, await coins.getAddress(), dev.address, devFee, burntFee, maxOrdersPerPrice],
         {
           kind: "uups",
+          unsafeAllow: ["external-library-linking"],
         },
       ),
     ).to.be.revertedWithCustomError(OrderBook, "DevFeeNotSet");
@@ -83,9 +91,10 @@ describe("SamWitchOrderBook", function () {
     await expect(
       upgrades.deployProxy(
         OrderBook,
-        [await erc1155.getAddress(), await coins.getAddress(), ethers.ZeroAddress, devFee, burntFee, maxOrdersPerPrice],
+        [owner.address, await coins.getAddress(), ethers.ZeroAddress, devFee, burntFee, maxOrdersPerPrice],
         {
           kind: "uups",
+          unsafeAllow: ["external-library-linking"],
         },
       ),
     ).to.be.revertedWithCustomError(OrderBook, "ZeroAddress");
@@ -94,52 +103,46 @@ describe("SamWitchOrderBook", function () {
     await expect(
       upgrades.deployProxy(
         OrderBook,
-        [await erc1155.getAddress(), await coins.getAddress(), dev.address, devFee, burntFee, maxOrdersPerPrice],
+        [owner.address, await coins.getAddress(), dev.address, devFee, burntFee, maxOrdersPerPrice],
         {
           kind: "uups",
+          unsafeAllow: ["external-library-linking"],
         },
       ),
     ).to.be.revertedWithCustomError(OrderBook, "DevFeeTooHigh");
 
     devFee = 30;
     const erc721 = await ethers.deployContract("TestERC721");
+    const bookForValidation = await upgrades.deployProxy(
+      OrderBook,
+      [owner.address, await coins.getAddress(), dev.address, devFee, burntFee, maxOrdersPerPrice],
+      {kind: "uups", unsafeAllow: ["external-library-linking"]},
+    );
     await expect(
-      upgrades.deployProxy(
-        OrderBook,
-        [await erc721.getAddress(), await coins.getAddress(), dev.address, devFee, burntFee, maxOrdersPerPrice],
-        {
-          kind: "uups",
-        },
-      ),
-    ).to.be.revertedWithCustomError(OrderBook, "NotERC1155");
+      bookForValidation.registerMarket(await erc721.getAddress(), 18446744073709551614n),
+    ).to.be.revertedWithCustomError(bookForValidation, "NotERC1155");
 
     // No dev fee set
     devFee = 0;
     await upgrades.deployProxy(
       OrderBook,
-      [await erc1155.getAddress(), await coins.getAddress(), ethers.ZeroAddress, devFee, burntFee, maxOrdersPerPrice],
+      [owner.address, await coins.getAddress(), ethers.ZeroAddress, devFee, burntFee, maxOrdersPerPrice],
       {
         kind: "uups",
+        unsafeAllow: ["external-library-linking"],
       },
     );
 
     const orderBook = await OrderBook.deploy();
     await expect(
-      orderBook.initialize(
-        erc1155.getAddress(),
-        await coins.getAddress(),
-        dev.address,
-        devFee,
-        burntFee,
-        maxOrdersPerPrice,
-      ),
+      orderBook.initialize(owner.address, await coins.getAddress(), dev.address, devFee, burntFee, maxOrdersPerPrice),
     ).to.be.reverted;
   });
 
   it("Get token id info", async function () {
     const {orderBook, tokenId} = await loadFixture(deployContractsFixture);
 
-    const info = await orderBook.getTokenIdInfo(tokenId);
+    const info = await orderBook.getTokenIdInfo(marketAddress, tokenId);
     expect(info.tick).to.equal(1);
     expect(info.minQuantity).to.equal(1);
   });
@@ -152,12 +155,14 @@ describe("SamWitchOrderBook", function () {
     const limitOrders = [
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 1,
         quantity,
@@ -179,12 +184,14 @@ describe("SamWitchOrderBook", function () {
     const limitOrders = [
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 1,
         quantity,
@@ -197,6 +204,7 @@ describe("SamWitchOrderBook", function () {
         owner.address,
         limitOrders[0].side,
         orderId,
+        marketAddress,
         limitOrders[0].tokenId,
         limitOrders[0].price,
         limitOrders[0].quantity,
@@ -206,13 +214,14 @@ describe("SamWitchOrderBook", function () {
         owner.address,
         limitOrders[1].side,
         orderId + 1,
+        marketAddress,
         limitOrders[1].tokenId,
         limitOrders[1].price,
         limitOrders[1].quantity,
       );
 
-    expect(await orderBook.getHighestBid(tokenId)).to.equal(price);
-    expect(await orderBook.getLowestAsk(tokenId)).to.equal(price + 1);
+    expect(await orderBook.getHighestBid(marketAddress, tokenId)).to.equal(price);
+    expect(await orderBook.getLowestAsk(marketAddress, tokenId)).to.equal(price + 1);
   });
 
   describe("Market orders", function () {
@@ -225,6 +234,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -234,6 +244,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.connect(alice).marketOrder({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           totalCost: price * 10 - 1, // total cost is too low
           quantity: 10,
@@ -243,6 +254,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.connect(alice).marketOrder({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           totalCost: price * 10, // total cost is exact
           quantity: 10,
@@ -252,6 +264,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.connect(alice).marketOrder({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           totalCost: price * 11, // total cost is higher
           quantity: 10,
@@ -268,6 +281,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -276,6 +290,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.connect(alice).marketOrder({
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           totalCost: price * 10 + 1, // total cost is too high
           quantity: 10,
@@ -285,6 +300,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.connect(alice).marketOrder({
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           totalCost: price * 10, // total cost is exact
           quantity: 10,
@@ -294,6 +310,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.connect(alice).marketOrder({
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           totalCost: 0, // total cost is too high
           quantity: 10,
@@ -310,12 +327,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price + 1,
           quantity,
@@ -328,6 +347,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.connect(alice).marketOrder({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           totalCost: (price + 1) * numToBuy,
           quantity: numToBuy,
@@ -339,6 +359,7 @@ describe("SamWitchOrderBook", function () {
 
       await orderBook.connect(alice).marketOrder({
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         totalCost: (price + 1) * (quantity - numToBuy),
         quantity: quantity - numToBuy,
@@ -349,6 +370,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.connect(alice).marketOrder({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           totalCost: price + 2,
           quantity: 1,
@@ -365,18 +387,21 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price + 1,
           quantity,
@@ -388,6 +413,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.connect(alice).marketOrder({
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           totalCost: price * quantity,
           quantity,
@@ -406,12 +432,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price + 1,
           quantity,
@@ -424,6 +452,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.connect(alice).marketOrder({
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           totalCost: price * numToSell,
           quantity: numToSell,
@@ -436,6 +465,7 @@ describe("SamWitchOrderBook", function () {
 
       await orderBook.connect(alice).marketOrder({
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         totalCost: price * (quantity - numToSell),
         quantity: quantity - numToSell,
@@ -446,6 +476,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.connect(alice).marketOrder({
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           totalCost: price,
           quantity: 1,
@@ -463,6 +494,7 @@ describe("SamWitchOrderBook", function () {
       const quantity = 1;
       let limitOrder = {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -498,6 +530,7 @@ describe("SamWitchOrderBook", function () {
 
       const marketOrder = {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         totalCost: price * maxOrdersPerPrice * 5,
         quantity: maxOrdersPerPrice * 5,
@@ -516,12 +549,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price + 1,
           quantity,
@@ -535,6 +570,7 @@ describe("SamWitchOrderBook", function () {
         orderBook.connect(alice).limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price: price + 1,
             quantity: numToBuy,
@@ -548,6 +584,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.connect(alice).limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price: price + 2,
           quantity: quantity - numToBuy,
@@ -559,12 +596,13 @@ describe("SamWitchOrderBook", function () {
       await orderBook.connect(alice).limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price: price + 2,
           quantity: 1,
         },
       ]);
-      expect(await orderBook.getHighestBid(tokenId)).to.equal(price + 2);
+      expect(await orderBook.getHighestBid(marketAddress, tokenId)).to.equal(price + 2);
     });
 
     it("Take from buy order book, 1 exact order among a segment", async function () {
@@ -576,18 +614,21 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price + 1,
           quantity,
@@ -600,6 +641,7 @@ describe("SamWitchOrderBook", function () {
         orderBook.connect(alice).limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price: price,
             quantity,
@@ -619,12 +661,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price + 1,
           quantity,
@@ -638,6 +682,7 @@ describe("SamWitchOrderBook", function () {
         orderBook.connect(alice).limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price: price,
             quantity: numToSell,
@@ -652,6 +697,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.connect(alice).limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price - 1,
           quantity: quantity - numToSell,
@@ -663,12 +709,13 @@ describe("SamWitchOrderBook", function () {
       await orderBook.connect(alice).limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price - 1,
           quantity: 1,
         },
       ]);
-      expect(await orderBook.getLowestAsk(tokenId)).to.equal(price - 1);
+      expect(await orderBook.getLowestAsk(marketAddress, tokenId)).to.equal(price - 1);
     });
 
     it("Take from buy order book, max orders hit should revert", async function () {
@@ -681,6 +728,7 @@ describe("SamWitchOrderBook", function () {
       const quantity = 1;
       let limitOrder = {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -716,6 +764,7 @@ describe("SamWitchOrderBook", function () {
 
       limitOrder = {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity: maxOrdersPerPrice * 5,
@@ -734,18 +783,21 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + tick,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 2 * tick,
         quantity,
@@ -754,18 +806,20 @@ describe("SamWitchOrderBook", function () {
 
     // Cancel buy
     const orderId = 1;
-    await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+    await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
     // Add a couple buy orders
     await orderBook.limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price - tick,
         quantity,
       },
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price - 3 * tick,
         quantity,
@@ -777,6 +831,7 @@ describe("SamWitchOrderBook", function () {
       orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price: price + 2 * tick,
           quantity: quantity + quantity / 2,
@@ -784,23 +839,25 @@ describe("SamWitchOrderBook", function () {
       ]),
     ).to.not.emit(orderBook, "FailedToAddToBook");
 
-    const orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 2 * tick);
+    const orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 2 * tick);
     expect(orders.length).to.eq(1);
     expect(orders[0].quantity).eq(quantity / 2);
 
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price - tick,
         quantity: quantity - 3,
       },
     ]);
-    await orderBook.setTokenIdInfos([tokenId], [{tick: 1, minQuantity: 20}]);
+    await orderBook.setTokenIdInfos(marketAddress, [tokenId], [{tick: 1, minQuantity: 20}]);
     await expect(
       orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price - tick,
           quantity: quantity,
@@ -808,7 +865,7 @@ describe("SamWitchOrderBook", function () {
       ]),
     )
       .to.emit(orderBook, "FailedToAddToBook")
-      .withArgs(owner.address, OrderSide.Sell, tokenId, price - tick, 7);
+      .withArgs(owner.address, OrderSide.Sell, marketAddress, tokenId, price - tick, 7);
   });
 
   describe("Make market orders", function () {
@@ -821,6 +878,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.marketOrder({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           totalCost,
           quantity: 0,
@@ -830,6 +888,7 @@ describe("SamWitchOrderBook", function () {
       await expect(
         orderBook.marketOrder({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId: tokenId + 1,
           totalCost,
           quantity,
@@ -851,6 +910,7 @@ describe("SamWitchOrderBook", function () {
         orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity: 0,
@@ -862,6 +922,7 @@ describe("SamWitchOrderBook", function () {
         orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price: 0,
             quantity,
@@ -873,6 +934,7 @@ describe("SamWitchOrderBook", function () {
         orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId: tokenId + 1,
             price,
             quantity,
@@ -895,12 +957,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price + 1,
           quantity,
@@ -908,39 +972,46 @@ describe("SamWitchOrderBook", function () {
       ]);
 
       // Try cancel non-existent order
-      await expect(orderBook.cancelOrders([3], [{side: OrderSide.Buy, tokenId, price}])).to.be.revertedWithCustomError(
-        orderBook,
-        "OrderNotFound",
-      );
+      await expect(
+        orderBook.cancelOrders([3], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]),
+      ).to.be.revertedWithCustomError(orderBook, "OrderNotFound");
 
       // Cancel buy
       const orderId = 1;
-      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
       // No longer exists
       await expect(
-        orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]),
+        orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]),
       ).to.be.revertedWithCustomError(orderBook, "OrderNotFoundInTree");
 
       // Cancel the sell
-      await expect(orderBook.cancelOrders([orderId + 1], [{side: OrderSide.Sell, tokenId, price: price + 1}]))
+      await expect(
+        orderBook.cancelOrders(
+          [orderId + 1],
+          [{side: OrderSide.Sell, option: marketAddress, tokenId, price: price + 1}],
+        ),
+      )
         .to.emit(orderBook, "OrdersCancelled")
         .withArgs(owner.address, [orderId + 1]);
 
       // No longer exists
       await expect(
-        orderBook.cancelOrders([orderId + 1], [{side: OrderSide.Sell, tokenId, price: price + 1}]),
+        orderBook.cancelOrders(
+          [orderId + 1],
+          [{side: OrderSide.Sell, option: marketAddress, tokenId, price: price + 1}],
+        ),
       ).to.be.revertedWithCustomError(orderBook, "OrderNotFoundInTree");
 
-      expect(await orderBook.nodeExists(OrderSide.Buy, tokenId, price)).to.be.false;
+      expect(await orderBook.nodeExists(OrderSide.Buy, marketAddress, tokenId, price)).to.be.false;
 
       // Check you get the coins back
       expect(await coins.balanceOf(owner)).to.eq(initialCoins);
       expect(await coins.balanceOf(orderBook)).to.eq(0);
       expect(await erc1155.balanceOf(owner, tokenId)).to.eq(initialQuantity);
 
-      expect(await orderBook.getHighestBid(tokenId)).to.equal(0);
-      expect(await orderBook.getLowestAsk(tokenId)).to.equal(0);
+      expect(await orderBook.getHighestBid(marketAddress, tokenId)).to.equal(0);
+      expect(await orderBook.getLowestAsk(marketAddress, tokenId)).to.equal(0);
     });
 
     it("Cancel an order at the beginning, middle and end of the same segment", async function () {
@@ -952,6 +1023,7 @@ describe("SamWitchOrderBook", function () {
 
       const limitOrder = {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -962,23 +1034,23 @@ describe("SamWitchOrderBook", function () {
 
       // Cancel a buy in the middle
       const orderId = 2;
-      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
       // Cancel a buy at the start
-      await orderBook.cancelOrders([orderId - 1], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId - 1], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
       // Cancel a buy at the end
-      await orderBook.cancelOrders([orderId + 2], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId + 2], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
       // The only one left should be orderId 3
-      const orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price);
+      const orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price);
       expect(orders.length).to.eq(1);
       expect(orders[0].id).to.eq(orderId + 1);
       // Check you get the coins back
       expect(await coins.balanceOf(owner)).to.eq(initialCoins - price * quantity);
       expect(await coins.balanceOf(orderBook)).to.eq(price * quantity);
 
-      expect(await orderBook.getHighestBid(tokenId)).to.equal(price);
-      expect(await orderBook.getLowestAsk(tokenId)).to.equal(0);
+      expect(await orderBook.getHighestBid(marketAddress, tokenId)).to.equal(price);
+      expect(await orderBook.getLowestAsk(marketAddress, tokenId)).to.equal(0);
     });
 
     it("Inner segment offsets completing orders", async function () {
@@ -990,6 +1062,7 @@ describe("SamWitchOrderBook", function () {
 
       const limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(2).fill({
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -997,10 +1070,10 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders(limitOrders);
 
       // Consume 1 order, check there is only 1 remaining
-      await orderBook.limitOrders([{side: OrderSide.Sell, tokenId, price, quantity}]);
+      await orderBook.limitOrders([{side: OrderSide.Sell, option: marketAddress, tokenId, price, quantity}]);
 
       const orderId = 1;
-      let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price);
+      let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price);
       expect(orders.length).to.eq(1);
       expect(orders[0].id).to.eq(orderId + 1);
     });
@@ -1014,6 +1087,7 @@ describe("SamWitchOrderBook", function () {
 
       const limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(8).fill({
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -1023,29 +1097,30 @@ describe("SamWitchOrderBook", function () {
       // Consume whole order to add a tombstone offset
       const sellLimitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(4).fill({
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       });
       await orderBook.limitOrders(sellLimitOrders);
 
-      expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price)).length).to.eq(4);
+      expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price)).length).to.eq(4);
 
       // Cancel a buy in the middle
       const orderId = 6;
-      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
       // Cancel a buy at the start
-      await orderBook.cancelOrders([orderId - 1], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId - 1], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
       // Cancel a buy at the end
-      await orderBook.cancelOrders([orderId + 2], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId + 2], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
-      const node = await orderBook.getNode(OrderSide.Buy, tokenId, price);
+      const node = await orderBook.getNode(OrderSide.Buy, marketAddress, tokenId, price);
       expect(node.tombstoneOffset).to.eq(1);
 
       // The only one left should be orderId 3
-      let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price);
+      let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price);
       expect(orders.length).to.eq(1);
       expect(orders[0].id).to.eq(orderId + 1);
 
@@ -1055,12 +1130,12 @@ describe("SamWitchOrderBook", function () {
       );
       expect(await coins.balanceOf(orderBook)).to.eq(price * quantity);
 
-      expect(await orderBook.getHighestBid(tokenId)).to.equal(price);
-      expect(await orderBook.getLowestAsk(tokenId)).to.equal(0);
+      expect(await orderBook.getHighestBid(marketAddress, tokenId)).to.equal(price);
+      expect(await orderBook.getLowestAsk(marketAddress, tokenId)).to.equal(0);
 
       // Now kill this one
-      await orderBook.cancelOrders([orderId + 1], [{side: OrderSide.Buy, tokenId, price}]);
-      orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price);
+      await orderBook.cancelOrders([orderId + 1], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
+      orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price);
       expect(orders.length).to.eq(0);
     });
 
@@ -1073,6 +1148,7 @@ describe("SamWitchOrderBook", function () {
 
       const limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(8).fill({
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -1082,30 +1158,31 @@ describe("SamWitchOrderBook", function () {
       // Consume whole order to add a tombstone offset
       const sellLimitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(4).fill({
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       });
       await orderBook.limitOrders(sellLimitOrders);
 
-      expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price)).length).to.eq(4);
+      expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price)).length).to.eq(4);
 
       // Cancel a buy at the end of the segment
       const orderId = 8;
-      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
-      const node = await orderBook.getNode(OrderSide.Buy, tokenId, price);
+      const node = await orderBook.getNode(OrderSide.Buy, marketAddress, tokenId, price);
       expect(node.tombstoneOffset).to.eq(1);
 
       // Should be 3 orders remaining
-      let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price);
+      let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price);
       expect(orders.length).to.eq(3);
       expect(orders[0].id).to.eq(orderId - 3);
       expect(orders[1].id).to.eq(orderId - 2);
       expect(orders[2].id).to.eq(orderId - 1);
 
-      expect(await orderBook.getHighestBid(tokenId)).to.equal(price);
-      expect(await orderBook.getLowestAsk(tokenId)).to.equal(0);
+      expect(await orderBook.getHighestBid(marketAddress, tokenId)).to.equal(price);
+      expect(await orderBook.getLowestAsk(marketAddress, tokenId)).to.equal(0);
     });
 
     it("Cancel an order which deletes a segment at the beginning, middle and end", async function () {
@@ -1117,6 +1194,7 @@ describe("SamWitchOrderBook", function () {
 
       const limitOrder = {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -1130,21 +1208,21 @@ describe("SamWitchOrderBook", function () {
 
       // Cancel a buy in the middle
       let orderIds = [9, 10, 11, 12];
-      let orderInfos = orderIds.map(() => ({side: OrderSide.Buy, tokenId, price}));
+      let orderInfos = orderIds.map(() => ({side: OrderSide.Buy, option: marketAddress, tokenId, price}));
       await orderBook.cancelOrders(orderIds, orderInfos);
       // Cancel a buy at the start
       orderIds = [1, 2, 3, 4];
-      orderInfos = orderIds.map(() => ({side: OrderSide.Buy, tokenId, price}));
+      orderInfos = orderIds.map(() => ({side: OrderSide.Buy, option: marketAddress, tokenId, price}));
       await orderBook.cancelOrders(orderIds, orderInfos);
 
       // Cancel a buy at the end
       orderIds = [13, 14, 15, 16];
-      orderInfos = orderIds.map(() => ({side: OrderSide.Buy, tokenId, price}));
+      orderInfos = orderIds.map(() => ({side: OrderSide.Buy, option: marketAddress, tokenId, price}));
       await orderBook.cancelOrders(orderIds, orderInfos);
 
       // The only one left should be orderIds
       orderIds = [5, 6, 7, 8];
-      const orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price);
+      const orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price);
       expect(orders.length).to.eq(4);
       expect(orders.map((order) => order.id)).to.deep.eq(orderIds);
       expect(orders[0].id).to.eq(orderIds[0]);
@@ -1153,8 +1231,8 @@ describe("SamWitchOrderBook", function () {
       expect(await coins.balanceOf(owner)).to.eq(initialCoins - price * quantity * 4);
       expect(await coins.balanceOf(orderBook)).to.eq(price * quantity * 4);
 
-      expect(await orderBook.getHighestBid(tokenId)).to.equal(price);
-      expect(await orderBook.getLowestAsk(tokenId)).to.equal(0);
+      expect(await orderBook.getHighestBid(marketAddress, tokenId)).to.equal(price);
+      expect(await orderBook.getLowestAsk(marketAddress, tokenId)).to.equal(0);
     });
 
     it("Bulk cancel orders", async function () {
@@ -1167,12 +1245,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price + 1,
           quantity,
@@ -1184,24 +1264,27 @@ describe("SamWitchOrderBook", function () {
       await orderBook.cancelOrders(
         [orderId, orderId + 1],
         [
-          {side: OrderSide.Buy, tokenId, price},
-          {side: OrderSide.Sell, tokenId, price: price + 1},
+          {side: OrderSide.Buy, option: marketAddress, tokenId, price},
+          {side: OrderSide.Sell, option: marketAddress, tokenId, price: price + 1},
         ],
       );
 
       // Check both no longer exist
       await expect(
-        orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]),
+        orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]),
       ).to.be.revertedWithCustomError(orderBook, "OrderNotFoundInTree");
       await expect(
-        orderBook.cancelOrders([orderId + 1], [{side: OrderSide.Sell, tokenId, price: price + 1}]),
+        orderBook.cancelOrders(
+          [orderId + 1],
+          [{side: OrderSide.Sell, option: marketAddress, tokenId, price: price + 1}],
+        ),
       ).to.be.revertedWithCustomError(orderBook, "OrderNotFoundInTree");
 
       expect(await coins.balanceOf(owner)).to.eq(initialCoins);
       expect(await erc1155.balanceOf(owner, tokenId)).to.eq(initialQuantity);
 
-      expect(await orderBook.getHighestBid(tokenId)).to.equal(0);
-      expect(await orderBook.getLowestAsk(tokenId)).to.equal(0);
+      expect(await orderBook.getHighestBid(marketAddress, tokenId)).to.equal(0);
+      expect(await orderBook.getLowestAsk(marketAddress, tokenId)).to.equal(0);
     });
 
     it("Cancelling a non-existent order should revert", async function () {
@@ -1212,6 +1295,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1219,7 +1303,7 @@ describe("SamWitchOrderBook", function () {
       ]);
 
       const orderId = 2;
-      await expect(orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]))
+      await expect(orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]))
         .to.be.revertedWithCustomError(orderBook, "OrderNotFound")
         .withArgs(orderId, price);
     });
@@ -1232,6 +1316,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1240,7 +1325,9 @@ describe("SamWitchOrderBook", function () {
 
       const orderId = 1;
       await expect(
-        orderBook.connect(alice).cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]),
+        orderBook
+          .connect(alice)
+          .cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]),
       ).to.be.revertedWithCustomError(orderBook, "NotMaker");
     });
 
@@ -1252,12 +1339,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1265,9 +1354,9 @@ describe("SamWitchOrderBook", function () {
       ]);
 
       const orderId = 2;
-      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
       await expect(
-        orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]),
+        orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]),
       ).to.be.revertedWithCustomError(orderBook, "OrderNotFound");
     });
 
@@ -1279,12 +1368,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1294,6 +1385,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1302,7 +1394,7 @@ describe("SamWitchOrderBook", function () {
 
       const orderId = 1;
       await expect(
-        orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]),
+        orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]),
       ).to.be.revertedWithCustomError(orderBook, "OrderNotFound");
     });
 
@@ -1315,12 +1407,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1330,6 +1424,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1337,9 +1432,9 @@ describe("SamWitchOrderBook", function () {
       ]);
 
       const orderId = 2;
-      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
-      expect(await orderBook.nodeExists(OrderSide.Buy, tokenId, price)).to.eq(false);
+      expect(await orderBook.nodeExists(OrderSide.Buy, marketAddress, tokenId, price)).to.eq(false);
     });
 
     it("Cancelling an order after some orders at the start of the segment, where it's the final one should remove price level", async function () {
@@ -1351,24 +1446,28 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1378,6 +1477,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity: quantity * 3,
@@ -1385,9 +1485,9 @@ describe("SamWitchOrderBook", function () {
       ]);
 
       const orderId = 4;
-      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
-      expect(await orderBook.nodeExists(OrderSide.Buy, tokenId, price)).to.eq(false);
+      expect(await orderBook.nodeExists(OrderSide.Buy, marketAddress, tokenId, price)).to.eq(false);
     });
 
     it("Cancelling an order after some orders at the start of the segment, where it's the final one but there are other segments after it should not remove price level", async function () {
@@ -1399,30 +1499,35 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1432,6 +1537,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity: quantity * 3,
@@ -1439,11 +1545,11 @@ describe("SamWitchOrderBook", function () {
       ]);
 
       const orderId = 4;
-      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
-      expect(await orderBook.nodeExists(OrderSide.Buy, tokenId, price)).to.eq(true);
+      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
+      expect(await orderBook.nodeExists(OrderSide.Buy, marketAddress, tokenId, price)).to.eq(true);
 
-      await orderBook.cancelOrders([orderId + 1], [{side: OrderSide.Buy, tokenId, price}]);
-      expect(await orderBook.nodeExists(OrderSide.Buy, tokenId, price)).to.eq(false);
+      await orderBook.cancelOrders([orderId + 1], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
+      expect(await orderBook.nodeExists(OrderSide.Buy, marketAddress, tokenId, price)).to.eq(false);
     });
 
     it("Trying to cancel an order which has been removed inside of the last segment should revert", async function () {
@@ -1455,12 +1561,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1470,6 +1578,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1478,7 +1587,7 @@ describe("SamWitchOrderBook", function () {
 
       const orderId = 1;
       await expect(
-        orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]),
+        orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]),
       ).to.be.revertedWithCustomError(orderBook, "OrderNotFound");
     });
 
@@ -1496,12 +1605,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1511,6 +1622,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity: 1,
@@ -1518,17 +1630,18 @@ describe("SamWitchOrderBook", function () {
       ]);
 
       // Remove the tokenId
-      await orderBook.setTokenIdInfos([tokenId], [{tick: 0, minQuantity: 20}]);
+      await orderBook.setTokenIdInfos(marketAddress, [tokenId], [{tick: 0, minQuantity: 20}]);
       // Cancel should work
       const orderId = 1;
       const preBalance = await coins.balanceOf(owner);
-      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
       // Selling should no longer work
       await expect(
         orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity: 1,
@@ -1555,6 +1668,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1563,7 +1677,7 @@ describe("SamWitchOrderBook", function () {
 
       // Cancel buy, should not revert and return the coins
       const orderId = 1;
-      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
       expect(await coins.balanceOf(owner)).to.eq(BigInt(initialCoins) + extraCoin);
       expect(await coins.balanceOf(orderBook)).to.eq(0);
@@ -1582,6 +1696,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -1589,7 +1704,7 @@ describe("SamWitchOrderBook", function () {
       ]);
       // Cancel buy, should not revert and return the brush
       const orderId = 1;
-      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+      await orderBook.cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
       expect(await coins.balanceOf(owner)).to.eq(BigInt(initialCoins) + extraBrush);
       expect(await coins.balanceOf(orderBook)).to.eq(0);
       expect(await erc1155.balanceOf(owner, tokenId)).to.eq(initialQuantity);
@@ -1605,6 +1720,7 @@ describe("SamWitchOrderBook", function () {
 
     const limitOrder = {
       side: OrderSide.Buy,
+      option: marketAddress,
       tokenId,
       price,
       quantity,
@@ -1619,20 +1735,21 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price,
         quantity: quantity * 4,
       },
     ]);
     expect(await getNextOrderId(orderBook)).to.eq(5);
-    expect(await orderBook.nodeExists(OrderSide.Buy, tokenId, price)).to.be.false;
+    expect(await orderBook.nodeExists(OrderSide.Buy, marketAddress, tokenId, price)).to.be.false;
 
     // Re-add it, should start in the next segment
     await orderBook.limitOrders([limitOrder]);
-    const node = await orderBook.getNode(OrderSide.Buy, tokenId, price);
+    const node = await orderBook.getNode(OrderSide.Buy, marketAddress, tokenId, price);
     expect(node.tombstoneOffset).to.eq(1);
 
-    let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price);
+    let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price);
     const orderId = 5;
     expect(orders.length).to.eq(1);
     expect(orders[0].id).to.eq(orderId);
@@ -1651,18 +1768,21 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -1674,19 +1794,20 @@ describe("SamWitchOrderBook", function () {
     await orderBook.connect(alice).limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity: numToBuy,
       },
     ]);
 
-    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price);
+    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price);
     const orderId = 1;
     expect(orders.length).to.eq(2);
     expect(orders[0].id).to.eq(orderId + 1);
     expect(orders[1].id).to.eq(orderId + 2);
 
-    const node = await orderBook.getNode(OrderSide.Sell, tokenId, price);
+    const node = await orderBook.getNode(OrderSide.Sell, marketAddress, tokenId, price);
     expect(node.tombstoneOffset).to.eq(0);
 
     const remainderQuantity = quantity * 3 - numToBuy;
@@ -1694,13 +1815,14 @@ describe("SamWitchOrderBook", function () {
     await orderBook.connect(alice).limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity: remainderQuantity + 1,
       },
     ]);
 
-    orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price);
+    orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price);
     expect(orders.length).to.eq(0);
   });
 
@@ -1714,24 +1836,28 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -1743,15 +1869,16 @@ describe("SamWitchOrderBook", function () {
     await orderBook.connect(alice).limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity: numToBuy,
       },
     ]);
 
-    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price);
+    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price);
     expect(orders.length).to.eq(0);
-    expect(await orderBook.nodeExists(OrderSide.Sell, tokenId, price)).to.be.false;
+    expect(await orderBook.nodeExists(OrderSide.Sell, marketAddress, tokenId, price)).to.be.false;
 
     // Check erc1155/coins balances
     expect(await erc1155.balanceOf(orderBook, tokenId)).to.eq(0);
@@ -1776,30 +1903,35 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -1811,16 +1943,17 @@ describe("SamWitchOrderBook", function () {
     await orderBook.connect(alice).limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity: numToBuy,
       },
     ]);
 
-    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price);
+    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price);
     expect(orders.length).to.eq(1);
 
-    const node = await orderBook.getNode(OrderSide.Sell, tokenId, price);
+    const node = await orderBook.getNode(OrderSide.Sell, marketAddress, tokenId, price);
     expect(node.tombstoneOffset).to.eq(1);
 
     // Check erc1155/coins balances
@@ -1843,18 +1976,21 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
       },
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -1866,19 +2002,20 @@ describe("SamWitchOrderBook", function () {
     await orderBook.connect(alice).limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity: numToSell,
       },
     ]);
 
-    let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price);
+    let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price);
     const orderId = 1;
     expect(orders.length).to.eq(2);
     expect(orders[0].id).to.eq(orderId + 1);
     expect(orders[1].id).to.eq(orderId + 2);
 
-    const node = await orderBook.getNode(OrderSide.Buy, tokenId, price);
+    const node = await orderBook.getNode(OrderSide.Buy, marketAddress, tokenId, price);
     expect(node.tombstoneOffset).to.eq(0);
 
     const remainderQuantity = quantity * 3 - numToSell;
@@ -1886,13 +2023,14 @@ describe("SamWitchOrderBook", function () {
     await orderBook.connect(alice).limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity: remainderQuantity + 1,
       },
     ]);
 
-    orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price);
+    orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price);
     expect(orders.length).to.eq(0);
   });
 
@@ -1907,6 +2045,7 @@ describe("SamWitchOrderBook", function () {
 
     const limitOrder: ISamWitchOrderBook.LimitOrderStruct = {
       side: OrderSide.Sell,
+      option: marketAddress,
       tokenId,
       price,
       quantity,
@@ -1918,10 +2057,10 @@ describe("SamWitchOrderBook", function () {
     // Try to add one more and it will be added to the next tick price
     await orderBook.connect(alice).limitOrders([limitOrder]);
 
-    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price);
+    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price);
     expect(orders.length).to.eq(maxOrdersPerPrice);
 
-    orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + tick);
+    orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + tick);
     expect(orders.length).to.eq(1);
   });
 
@@ -1934,6 +2073,7 @@ describe("SamWitchOrderBook", function () {
 
     const limitOrder: ISamWitchOrderBook.LimitOrderStruct = {
       side: OrderSide.Sell,
+      option: marketAddress,
       tokenId: tokenId,
       price,
       quantity,
@@ -1954,7 +2094,7 @@ describe("SamWitchOrderBook", function () {
 
     const tick = ethers.parseEther("1");
     const minQuantity = 1;
-    await orderBook.setTokenIdInfos([tokenId + 1], [{tick, minQuantity}]);
+    await orderBook.setTokenIdInfos(marketAddress, [tokenId + 1], [{tick, minQuantity}]);
 
     // Set up order book
     const price = ethers.parseEther("4722"); // At the extreme end of uint72
@@ -1964,6 +2104,7 @@ describe("SamWitchOrderBook", function () {
 
     const limitOrder: ISamWitchOrderBook.LimitOrderStruct = {
       side: OrderSide.Sell,
+      option: marketAddress,
       tokenId: tokenId + 1,
       price,
       quantity,
@@ -1987,6 +2128,7 @@ describe("SamWitchOrderBook", function () {
 
     const limitOrder: ISamWitchOrderBook.LimitOrderStruct = {
       side: OrderSide.Buy,
+      option: marketAddress,
       tokenId,
       price,
       quantity,
@@ -1998,10 +2140,10 @@ describe("SamWitchOrderBook", function () {
     // Try to add one more and it will be added to the next tick price
     await orderBook.connect(alice).limitOrders([limitOrder]);
 
-    let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price);
+    let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price);
     expect(orders.length).to.eq(maxOrdersPerPrice);
 
-    orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price - tick);
+    orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price - tick);
     expect(orders.length).to.eq(1);
   });
 
@@ -2014,6 +2156,7 @@ describe("SamWitchOrderBook", function () {
 
     const limitOrder: ISamWitchOrderBook.LimitOrderStruct = {
       side: OrderSide.Buy,
+      option: marketAddress,
       tokenId,
       price,
       quantity,
@@ -2038,6 +2181,7 @@ describe("SamWitchOrderBook", function () {
 
     const limitOrder: ISamWitchOrderBook.LimitOrderStruct = {
       side: OrderSide.Buy,
+      option: marketAddress,
       tokenId,
       price,
       quantity,
@@ -2049,6 +2193,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.connect(alice).limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price - tick,
         quantity,
@@ -2058,10 +2203,10 @@ describe("SamWitchOrderBook", function () {
     // Try to add one more and it will be added to the next tick price
     await orderBook.connect(alice).limitOrders([limitOrder]);
 
-    let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price);
+    let orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price);
     expect(orders.length).to.eq(maxOrdersPerPrice);
 
-    orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price - tick);
+    orders = await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price - tick);
     expect(orders.length).to.eq(2);
   });
 
@@ -2075,6 +2220,7 @@ describe("SamWitchOrderBook", function () {
 
     const limitOrder: ISamWitchOrderBook.LimitOrderStruct = {
       side: OrderSide.Sell,
+      option: marketAddress,
       tokenId,
       price,
       quantity,
@@ -2085,6 +2231,7 @@ describe("SamWitchOrderBook", function () {
 
     const limitOrderNextTick: ISamWitchOrderBook.LimitOrderStruct = {
       side: OrderSide.Sell,
+      option: marketAddress,
       tokenId,
       price: price + tick,
       quantity,
@@ -2098,7 +2245,7 @@ describe("SamWitchOrderBook", function () {
     // Try to add one more and it will be added to the tick * 2 price
     await orderBook.connect(alice).limitOrders([limitOrder]);
 
-    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 2 * tick);
+    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 2 * tick);
     expect(orders.length).to.eq(1);
   });
 
@@ -2112,6 +2259,7 @@ describe("SamWitchOrderBook", function () {
 
     const limitOrder: ISamWitchOrderBook.LimitOrderStruct = {
       side: OrderSide.Sell,
+      option: marketAddress,
       tokenId,
       price,
       quantity,
@@ -2122,6 +2270,7 @@ describe("SamWitchOrderBook", function () {
 
     const limitOrderNextTick: ISamWitchOrderBook.LimitOrderStruct = {
       side: OrderSide.Sell,
+      option: marketAddress,
       tokenId,
       price: price + tick,
       quantity,
@@ -2132,15 +2281,18 @@ describe("SamWitchOrderBook", function () {
     );
     await orderBook.limitOrders(limitOrdersNextTick);
 
-    await orderBook.cancelOrders([maxOrdersPerPrice * 2 - 2], [{side: OrderSide.Sell, tokenId, price: price + tick}]);
+    await orderBook.cancelOrders(
+      [maxOrdersPerPrice * 2 - 2],
+      [{side: OrderSide.Sell, option: marketAddress, tokenId, price: price + tick}],
+    );
 
     // Try to add one more and it will be added to the tick * 2 price
     await orderBook.connect(alice).limitOrders([limitOrder]);
 
-    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + tick);
+    let orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + tick);
     expect(orders.length).to.eq(100);
 
-    orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 2 * tick);
+    orders = await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 2 * tick);
     expect(orders.length).to.eq(0);
   });
 
@@ -2148,7 +2300,7 @@ describe("SamWitchOrderBook", function () {
     const {orderBook, erc1155, tokenId: originalTokenId, initialQuantity} = await loadFixture(deployContractsFixture);
 
     const tokenId = originalTokenId + 1;
-    await orderBook.setTokenIdInfos([tokenId], [{tick: 10, minQuantity: 20}]);
+    await orderBook.setTokenIdInfos(marketAddress, [tokenId], [{tick: 10, minQuantity: 20}]);
 
     await erc1155.mintSpecificId(tokenId, initialQuantity * 2);
     await erc1155.setApprovalForAll(orderBook, true);
@@ -2159,6 +2311,7 @@ describe("SamWitchOrderBook", function () {
       orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -2174,6 +2327,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -2186,6 +2340,7 @@ describe("SamWitchOrderBook", function () {
       orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -2205,7 +2360,7 @@ describe("SamWitchOrderBook", function () {
     } = await loadFixture(deployContractsFixture);
 
     const tokenId = originalTokenId + 1;
-    await orderBook.setTokenIdInfos([tokenId], [{tick: 10, minQuantity: 20}]);
+    await orderBook.setTokenIdInfos(marketAddress, [tokenId], [{tick: 10, minQuantity: 20}]);
 
     await erc1155.mintSpecificId(tokenId, initialQuantity * 2);
     await erc1155.setApprovalForAll(orderBook, true);
@@ -2216,6 +2371,7 @@ describe("SamWitchOrderBook", function () {
       orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -2231,6 +2387,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -2243,6 +2400,7 @@ describe("SamWitchOrderBook", function () {
       orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -2259,18 +2417,20 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity: minQuantity,
       },
     ]);
 
-    await orderBook.setTokenIdInfos([tokenId], [{tick, minQuantity: minQuantity + 1}]);
+    await orderBook.setTokenIdInfos(marketAddress, [tokenId], [{tick, minQuantity: minQuantity + 1}]);
 
     await expect(
       orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity: minQuantity,
@@ -2281,6 +2441,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity: minQuantity + 1,
@@ -2290,6 +2451,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity: 1,
@@ -2301,30 +2463,35 @@ describe("SamWitchOrderBook", function () {
     const {orderBook, tick, tokenId, alice} = await loadFixture(deployContractsFixture);
 
     await expect(
-      orderBook.connect(alice).setTokenIdInfos([tokenId], [{tick, minQuantity: 20}]),
+      orderBook.connect(alice).setTokenIdInfos(marketAddress, [tokenId], [{tick, minQuantity: 20}]),
     ).to.be.revertedWithCustomError(orderBook, "OwnableUnauthorizedAccount");
 
-    await expect(orderBook.setTokenIdInfos([tokenId], [{tick, minQuantity: 20}])).to.emit(orderBook, "SetTokenIdInfos");
+    await expect(orderBook.setTokenIdInfos(marketAddress, [tokenId], [{tick, minQuantity: 20}])).to.emit(
+      orderBook,
+      "SetTokenIdInfos",
+    );
   });
 
   it("Set tokenId infos argument length mismatch", async function () {
     const {orderBook, tokenId} = await loadFixture(deployContractsFixture);
 
-    await expect(orderBook.setTokenIdInfos([tokenId], [])).to.be.revertedWithCustomError(orderBook, "LengthMismatch");
+    await expect(orderBook.setTokenIdInfos(marketAddress, [tokenId], [])).to.be.revertedWithCustomError(
+      orderBook,
+      "LengthMismatch",
+    );
   });
 
   it("Tick change constraints", async function () {
     const {orderBook, tokenId, tick, minQuantity} = await loadFixture(deployContractsFixture);
     // Cannot be changed if set to a new one
-    await expect(orderBook.setTokenIdInfos([tokenId], [{tick: tick + 1, minQuantity}])).to.be.revertedWithCustomError(
-      orderBook,
-      "TickCannotBeChanged",
-    );
+    await expect(
+      orderBook.setTokenIdInfos(marketAddress, [tokenId], [{tick: tick + 1, minQuantity}]),
+    ).to.be.revertedWithCustomError(orderBook, "TickCannotBeChanged");
     // Can be set to 0 to remove it from the book.
-    await expect(orderBook.setTokenIdInfos([tokenId], [{tick: 0, minQuantity}])).to.not.be.reverted;
+    await expect(orderBook.setTokenIdInfos(marketAddress, [tokenId], [{tick: 0, minQuantity}])).to.not.be.reverted;
 
     // And then can be changed from 0 (although not recommended unless it's back to the original one!)
-    await expect(orderBook.setTokenIdInfos([tokenId], [{tick: tick, minQuantity}])).to.not.be.reverted;
+    await expect(orderBook.setTokenIdInfos(marketAddress, [tokenId], [{tick: tick, minQuantity}])).to.not.be.reverted;
   });
 
   it("Set max orders per price can only be called by the owner", async function () {
@@ -2355,6 +2522,7 @@ describe("SamWitchOrderBook", function () {
     for (const price of prices) {
       const limitOrder: ISamWitchOrderBook.LimitOrderStruct = {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -2366,12 +2534,15 @@ describe("SamWitchOrderBook", function () {
 
     // Cancelling an order at the start will be very expensive
     const orderId = 1;
-    await orderBook.connect(alice).cancelOrders([orderId], [{side: OrderSide.Buy, tokenId, price}]);
+    await orderBook
+      .connect(alice)
+      .cancelOrders([orderId], [{side: OrderSide.Buy, option: marketAddress, tokenId, price}]);
 
     await erc1155.mintSpecificId(tokenId, 10000);
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity: quantity * maxOrdersPerPrice * prices.length,
@@ -2380,21 +2551,24 @@ describe("SamWitchOrderBook", function () {
   });
 
   it("Update royalty fee for a non-erc2981 nft", async function () {
-    const {coins} = await loadFixture(deployContractsFixture);
+    const {coins, owner} = await loadFixture(deployContractsFixture);
 
     const erc1155NoRoyalty = await ethers.deployContract("TestERC1155NoRoyalty");
+    await erc1155NoRoyalty.setMarketTerms(await coins.getAddress(), 18446744073709551615n, 1000000);
 
     const maxOrdersPerPrice = 100;
-    const OrderBook = await ethers.getContractFactory("SamWitchOrderBook");
+    const OrderBook = await getBookFactory();
     const orderBook = await upgrades.deployProxy(
       OrderBook,
-      [await erc1155NoRoyalty.getAddress(), await coins.getAddress(), ethers.ZeroAddress, 0, 0, maxOrdersPerPrice],
+      [owner.address, await coins.getAddress(), ethers.ZeroAddress, 0, 0, maxOrdersPerPrice],
       {
         kind: "uups",
+        unsafeAllow: ["external-library-linking"],
       },
     );
 
-    await expect(orderBook.updateRoyaltyFee()).to.not.be.reverted;
+    await orderBook.registerMarket(await erc1155NoRoyalty.getAddress(), 18446744073709551614n);
+    await expect(orderBook.updateRoyaltyFee(await erc1155NoRoyalty.getAddress())).to.not.be.reverted;
   });
 
   describe("Market orders", function () {
@@ -2403,7 +2577,7 @@ describe("SamWitchOrderBook", function () {
         await loadFixture(deployContractsFixture);
 
       await erc1155.setRoyaltyFee(1000); // 10%
-      await orderBook.updateRoyaltyFee();
+      await orderBook.updateRoyaltyFee(marketAddress);
 
       // Set up order book
       const price = 100;
@@ -2411,6 +2585,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -2420,6 +2595,7 @@ describe("SamWitchOrderBook", function () {
       const cost = price * 10;
       await orderBook.connect(alice).marketOrder({
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         totalCost: cost,
         quantity: 10,
@@ -2443,7 +2619,7 @@ describe("SamWitchOrderBook", function () {
         await loadFixture(deployContractsFixture);
 
       await erc1155.setRoyaltyFee(1000); // 10%
-      await orderBook.updateRoyaltyFee();
+      await orderBook.updateRoyaltyFee(marketAddress);
 
       // Set up order book
       const price = 100;
@@ -2451,6 +2627,7 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -2460,6 +2637,7 @@ describe("SamWitchOrderBook", function () {
       const cost = price * 10;
       await orderBook.connect(alice).marketOrder({
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         totalCost: 0,
         quantity: 10,
@@ -2486,7 +2664,7 @@ describe("SamWitchOrderBook", function () {
         await loadFixture(deployContractsFixture);
 
       await erc1155.setRoyaltyFee(1000); // 10%
-      await orderBook.updateRoyaltyFee();
+      await orderBook.updateRoyaltyFee(marketAddress);
 
       // Set up order book
       const price = 1000000;
@@ -2494,12 +2672,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity: quantity / 2,
         },
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity: quantity / 2,
@@ -2509,12 +2689,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.connect(alice).limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity: 5,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity: 5,
@@ -2539,7 +2721,7 @@ describe("SamWitchOrderBook", function () {
         await loadFixture(deployContractsFixture);
 
       await erc1155.setRoyaltyFee(1000); // 10%
-      await orderBook.updateRoyaltyFee();
+      await orderBook.updateRoyaltyFee(marketAddress);
 
       // Set up order book
       const price = 100000;
@@ -2547,12 +2729,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity: quantity / 2,
         },
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity: quantity / 2,
@@ -2564,12 +2748,14 @@ describe("SamWitchOrderBook", function () {
       await orderBook.connect(alice).limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity: quantitySelling / 2,
         },
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity: quantitySelling / 2,
@@ -2609,7 +2795,7 @@ describe("SamWitchOrderBook", function () {
           await loadFixture(deployContractsFixture);
 
         await erc1155.setRoyaltyFee(1000); // 10%
-        await orderBook.updateRoyaltyFee();
+        await orderBook.updateRoyaltyFee(marketAddress);
 
         // Set up order book
         const price = 100;
@@ -2617,6 +2803,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -2626,6 +2813,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.connect(alice).limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity: 10,
@@ -2654,6 +2842,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.connect(alice).limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity: 20,
@@ -2670,7 +2859,7 @@ describe("SamWitchOrderBook", function () {
           await loadFixture(deployContractsFixture);
 
         await erc1155.setRoyaltyFee(1000); // 10%
-        await orderBook.updateRoyaltyFee();
+        await orderBook.updateRoyaltyFee(marketAddress);
 
         // Set up order book
         const price = 100;
@@ -2678,36 +2867,42 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
           },
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
           },
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
           },
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
           },
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
           },
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -2718,6 +2913,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.connect(alice).limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity: numBought,
@@ -2761,7 +2957,7 @@ describe("SamWitchOrderBook", function () {
         const {orderBook, erc1155, alice, tokenId} = await loadFixture(deployContractsFixture);
 
         await erc1155.setRoyaltyFee(1000); // 10%
-        await orderBook.updateRoyaltyFee();
+        await orderBook.updateRoyaltyFee(marketAddress);
 
         // Set up order book
         const price = 100;
@@ -2769,6 +2965,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -2781,6 +2978,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -2804,6 +3002,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -2813,6 +3012,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -2832,6 +3032,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -2841,6 +3042,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -2868,6 +3070,7 @@ describe("SamWitchOrderBook", function () {
         const quantity = 1;
         let limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(maxOrdersPerPrice).fill({
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -2876,6 +3079,7 @@ describe("SamWitchOrderBook", function () {
 
         limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(maxOrdersPerPrice).fill({
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price + 1,
           quantity,
@@ -2884,6 +3088,7 @@ describe("SamWitchOrderBook", function () {
 
         limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(maxOrdersPerPrice).fill({
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price + 2,
           quantity,
@@ -2892,6 +3097,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price: price + 2,
             quantity: 201,
@@ -2921,6 +3127,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -2929,6 +3136,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.connect(alice).limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity: 10,
@@ -2944,7 +3152,7 @@ describe("SamWitchOrderBook", function () {
         // claim as the maker
         await expect(orderBook.claimNFTs([orderId]))
           .to.emit(orderBook, "ClaimedNFTs")
-          .withArgs(owner.address, [orderId], [tokenId], [10]);
+          .withArgs(owner.address, [orderId], [marketAddress], [tokenId], [10]);
         expect((await orderBook.nftsClaimable([orderId]))[0]).to.eq(0);
 
         // Try to claim twice
@@ -2960,30 +3168,35 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
           },
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
           },
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
           },
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
           },
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -2993,6 +3206,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.connect(alice).limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity: nftsSold,
@@ -3009,6 +3223,7 @@ describe("SamWitchOrderBook", function () {
           .withArgs(
             owner.address,
             [orderId, orderId + 1, orderId + 2, orderId + 3, orderId + 4],
+            [marketAddress, marketAddress, marketAddress, marketAddress, marketAddress],
             [tokenId, tokenId, tokenId, tokenId, tokenId],
             [quantity, quantity, quantity, quantity, 2],
           );
@@ -3022,6 +3237,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.connect(alice).limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity: 3,
@@ -3030,7 +3246,7 @@ describe("SamWitchOrderBook", function () {
         expect(await orderBook.nftsClaimable([orderId + 4])).to.deep.eq([3]);
         await expect(orderBook.claimNFTs([orderId + 4]))
           .to.emit(orderBook, "ClaimedNFTs")
-          .withArgs(owner.address, [orderId + 4], [tokenId], [3]);
+          .withArgs(owner.address, [orderId + 4], [marketAddress], [tokenId], [3]);
         expect(await orderBook.nftsClaimable([orderId + 4])).to.deep.eq([0]);
       });
 
@@ -3045,6 +3261,7 @@ describe("SamWitchOrderBook", function () {
         const quantity = 1;
         let limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(maxOrdersPerPrice).fill({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -3053,6 +3270,7 @@ describe("SamWitchOrderBook", function () {
 
         limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(maxOrdersPerPrice).fill({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price: price - 1,
           quantity,
@@ -3061,6 +3279,7 @@ describe("SamWitchOrderBook", function () {
 
         limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(maxOrdersPerPrice).fill({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price: price - 2,
           quantity,
@@ -3070,6 +3289,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price: price - 2,
             quantity: 201,
@@ -3092,6 +3312,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -3104,6 +3325,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.connect(alice).limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity: 10,
@@ -3135,6 +3357,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -3143,6 +3366,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity: quantity + 1,
@@ -3151,6 +3375,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity: 20,
@@ -3176,6 +3401,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity,
@@ -3184,6 +3410,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price,
             quantity: quantity + 1,
@@ -3192,6 +3419,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity: 20,
@@ -3222,6 +3450,7 @@ describe("SamWitchOrderBook", function () {
         const quantity = 1;
         let limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(maxOrdersPerPrice).fill({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
@@ -3230,6 +3459,7 @@ describe("SamWitchOrderBook", function () {
 
         limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(maxOrdersPerPrice).fill({
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price: price - 1,
           quantity,
@@ -3239,6 +3469,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price: price - 1,
             quantity: maxOrdersPerPrice + 1,
@@ -3248,6 +3479,7 @@ describe("SamWitchOrderBook", function () {
         // Add to the book
         limitOrders = new Array<ISamWitchOrderBook.LimitOrderStruct>(maxOrdersPerPrice).fill({
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: price + 1,
           quantity,
@@ -3257,6 +3489,7 @@ describe("SamWitchOrderBook", function () {
         await orderBook.limitOrders([
           {
             side: OrderSide.Buy,
+            option: marketAddress,
             tokenId,
             price: price + 1,
             quantity: maxOrdersPerPrice,
@@ -3285,25 +3518,36 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
       ]);
 
-      const newOrder = {side: OrderSide.Buy, tokenId, price: price + tick, quantity: quantity + 2};
-      await orderBook.cancelAndMakeLimitOrders([1], [{side: OrderSide.Buy, tokenId, price}], [newOrder]);
+      const newOrder = {
+        side: OrderSide.Buy,
+        option: marketAddress,
+        tokenId,
+        price: price + tick,
+        quantity: quantity + 2,
+      };
+      await orderBook.cancelAndMakeLimitOrders(
+        [1],
+        [{side: OrderSide.Buy, option: marketAddress, tokenId, price}],
+        [newOrder],
+      );
 
       expect(await getNextOrderId(orderBook)).to.eq(3);
 
-      expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price)).length).to.eq(0);
-      expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price + 1 * tick)).length).to.eq(1);
+      expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price)).length).to.eq(0);
+      expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price + 1 * tick)).length).to.eq(
+        1,
+      );
       const orderId = 2;
-      expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price + 1 * tick))[0]).to.deep.eq([
-        owner.address,
-        quantity + 2,
-        orderId,
-      ]);
+      expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price + 1 * tick))[0]).to.deep.eq(
+        [owner.address, quantity + 2, orderId],
+      );
     });
 
     it("Cancels a sell order and makes a new order", async function () {
@@ -3315,21 +3559,32 @@ describe("SamWitchOrderBook", function () {
       await orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price,
           quantity,
         },
       ]);
 
-      const newOrder = {side: OrderSide.Sell, tokenId, price: price - tick, quantity: quantity + 2};
-      await orderBook.cancelAndMakeLimitOrders([1], [{side: OrderSide.Sell, tokenId, price}], [newOrder]);
+      const newOrder = {
+        side: OrderSide.Sell,
+        option: marketAddress,
+        tokenId,
+        price: price - tick,
+        quantity: quantity + 2,
+      };
+      await orderBook.cancelAndMakeLimitOrders(
+        [1],
+        [{side: OrderSide.Sell, option: marketAddress, tokenId, price}],
+        [newOrder],
+      );
 
       expect(await getNextOrderId(orderBook)).to.eq(3);
 
-      expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price)).length).to.eq(0);
-      expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price - tick)).length).to.eq(1);
+      expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price)).length).to.eq(0);
+      expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price - tick)).length).to.eq(1);
       const orderId = 2;
-      expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price - tick))[0]).to.deep.eq([
+      expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price - tick))[0]).to.deep.eq([
         owner.address,
         quantity + 2,
         orderId,
@@ -3345,6 +3600,7 @@ describe("SamWitchOrderBook", function () {
       orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: ethers.parseEther("4800"),
           quantity,
@@ -3356,6 +3612,7 @@ describe("SamWitchOrderBook", function () {
       orderBook.limitOrders([
         {
           side: OrderSide.Sell,
+          option: marketAddress,
           tokenId,
           price: ethers.parseEther("4700"),
           quantity,
@@ -3367,10 +3624,11 @@ describe("SamWitchOrderBook", function () {
   it("Try to upgrade the contract with & without using the owner", async function () {
     const {orderBook, owner, alice} = await loadFixture(deployContractsFixture);
 
-    let SamWitchOrderBook = (await ethers.getContractFactory("SamWitchOrderBook")).connect(alice);
+    let SamWitchOrderBook = (await getBookFactory()).connect(alice);
     await expect(
       upgrades.upgradeProxy(orderBook, SamWitchOrderBook, {
         kind: "uups",
+        unsafeAllow: ["external-library-linking"],
       }),
     ).to.be.revertedWithCustomError(orderBook, "OwnableUnauthorizedAccount");
 
@@ -3378,6 +3636,7 @@ describe("SamWitchOrderBook", function () {
     await expect(
       upgrades.upgradeProxy(orderBook, SamWitchOrderBook, {
         kind: "uups",
+        unsafeAllow: ["external-library-linking"],
       }),
     ).to.not.be.reverted;
   });
@@ -3388,7 +3647,7 @@ describe("SamWitchOrderBook", function () {
 
     const maliciousReentrancy = new ethers.Contract(
       (await ethers.deployContract("TestMaliciousReentrancy", [orderBook.target])).target,
-      (await ethers.getContractFactory("SamWitchOrderBook")).interface,
+      (await getBookFactory()).interface,
       owner,
     ) as unknown as SamWitchOrderBook;
 
@@ -3408,6 +3667,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.connect(alice).limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity,
@@ -3419,6 +3679,7 @@ describe("SamWitchOrderBook", function () {
       maliciousReentrancy.limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity: 1,
@@ -3430,6 +3691,7 @@ describe("SamWitchOrderBook", function () {
     await expect(
       maliciousReentrancy.marketOrder({
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         totalCost: price * quantity,
         quantity: 1,
@@ -3440,6 +3702,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.connect(maliciousReentrancySigner).limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price,
         quantity: 1,
@@ -3449,17 +3712,18 @@ describe("SamWitchOrderBook", function () {
     const maliciousReentrancyOrderId = 2;
     let orderId = maliciousReentrancyOrderId;
     await expect(
-      maliciousReentrancy.cancelOrders([orderId], [{side: OrderSide.Sell, tokenId, price}]),
+      maliciousReentrancy.cancelOrders([orderId], [{side: OrderSide.Sell, option: marketAddress, tokenId, price}]),
     ).to.be.revertedWithCustomError(orderBook, "ReentrancyGuardReentrantCall");
 
     // 4. Test cancelAndMakeLimitOrders reentrancy
     await expect(
       maliciousReentrancy.cancelAndMakeLimitOrders(
         [orderId],
-        [{side: OrderSide.Sell, tokenId, price}],
+        [{side: OrderSide.Sell, option: marketAddress, tokenId, price}],
         [
           {
             side: OrderSide.Sell,
+            option: marketAddress,
             tokenId,
             price,
             quantity: 1,
@@ -3470,15 +3734,16 @@ describe("SamWitchOrderBook", function () {
 
     // 5. Test claimNFTs reentrancy
     // First make a successful trade so there are NFTs to claim
-    await orderBook.connect(alice).cancelOrders([1], [{side: OrderSide.Sell, tokenId, price}]);
+    await orderBook.connect(alice).cancelOrders([1], [{side: OrderSide.Sell, option: marketAddress, tokenId, price}]);
     await orderBook
       .connect(maliciousReentrancySigner)
-      .cancelOrders([orderId], [{side: OrderSide.Sell, tokenId, price}]);
+      .cancelOrders([orderId], [{side: OrderSide.Sell, option: marketAddress, tokenId, price}]);
 
     orderId = 3;
     await orderBook.connect(maliciousReentrancySigner).limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price,
         quantity: 2,
@@ -3487,6 +3752,7 @@ describe("SamWitchOrderBook", function () {
 
     await orderBook.connect(alice).marketOrder({
       side: OrderSide.Sell,
+      option: marketAddress,
       tokenId,
       totalCost: price,
       quantity: 1,
@@ -3506,14 +3772,18 @@ describe("SamWitchOrderBook", function () {
     // 7. Test claimTokens reentrancy. Has to be done a bit differently due to no re-rentrancy of erc20s
     const erc20Reentrancy = await ethers.deployContract("TestERC20Reentrancy");
     const maxOrdersPerPrice = 100;
-    const OrderBook = await ethers.getContractFactory("SamWitchOrderBook");
+    const OrderBook = await getBookFactory();
     const orderBookERC20Reentrancy = (await upgrades.deployProxy(
       OrderBook,
-      [await erc1155.getAddress(), await erc20Reentrancy.getAddress(), dev.address, 30, 30, maxOrdersPerPrice],
+      [owner.address, await erc20Reentrancy.getAddress(), dev.address, 30, 30, maxOrdersPerPrice],
       {
         kind: "uups",
+        unsafeAllow: ["external-library-linking"],
       },
     )) as unknown as SamWitchOrderBook;
+
+    await erc1155.setMarketTerms(await erc20Reentrancy.getAddress(), 18446744073709551615n, 1000000);
+    await orderBookERC20Reentrancy.registerMarket(marketAddress, 18446744073709551614n);
 
     await erc20Reentrancy.setOrderBook(orderBookERC20Reentrancy);
     await erc20Reentrancy.mint(owner, initialCoins);
@@ -3521,12 +3791,13 @@ describe("SamWitchOrderBook", function () {
 
     const tick = 1;
     const minQuantity = 1;
-    await orderBookERC20Reentrancy.setTokenIdInfos([tokenId], [{tick, minQuantity}]);
+    await orderBookERC20Reentrancy.setTokenIdInfos(marketAddress, [tokenId], [{tick, minQuantity}]);
 
     await expect(
       orderBookERC20Reentrancy.connect(owner).limitOrders([
         {
           side: OrderSide.Buy,
+          option: marketAddress,
           tokenId,
           price,
           quantity: 1,
@@ -3550,42 +3821,49 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 2 * tick,
         quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 2 * tick,
         quantity: quantity + 1,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 4 * tick,
         quantity: quantity + 2,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 8 * tick,
         quantity: quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 8 * tick,
         quantity: quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 8 * tick,
         quantity: quantity + 1,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 2 * tick,
         quantity: quantity + 2,
@@ -3593,18 +3871,21 @@ describe("SamWitchOrderBook", function () {
       {
         // order id 8
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 2 * tick,
         quantity: quantity + 3,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 5 * tick,
         quantity: quantity + 2,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 4 * tick,
         quantity: quantity - 1,
@@ -3612,6 +3893,7 @@ describe("SamWitchOrderBook", function () {
       {
         // 11
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 4 * tick,
         quantity: quantity,
@@ -3619,30 +3901,35 @@ describe("SamWitchOrderBook", function () {
       {
         // 12
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 4 * tick,
         quantity: quantity,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 4 * tick,
         quantity: quantity + 4,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 8 * tick,
         quantity: quantity - 1,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 8 * tick,
         quantity: quantity + 4,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 8 * tick,
         quantity: quantity + 4,
@@ -3650,18 +3937,21 @@ describe("SamWitchOrderBook", function () {
 
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price,
         quantity: quantity,
       },
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price - 2,
         quantity: quantity + 2,
       },
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price,
         quantity: quantity + 1,
@@ -3669,6 +3959,7 @@ describe("SamWitchOrderBook", function () {
       {
         // 20
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price - 1,
         quantity: quantity + 4,
@@ -3676,18 +3967,21 @@ describe("SamWitchOrderBook", function () {
 
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 4 * tick,
         quantity: quantity + 4,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 4 * tick,
         quantity: quantity + 4,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 4 * tick,
         quantity: quantity,
@@ -3695,6 +3989,7 @@ describe("SamWitchOrderBook", function () {
 
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price,
         quantity: quantity + 2,
@@ -3702,6 +3997,7 @@ describe("SamWitchOrderBook", function () {
       {
         // 25
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price,
         quantity: quantity + 3,
@@ -3709,12 +4005,14 @@ describe("SamWitchOrderBook", function () {
 
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 8 * tick,
         quantity: quantity + 4,
       },
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 8 * tick,
         quantity: quantity,
@@ -3722,6 +4020,7 @@ describe("SamWitchOrderBook", function () {
 
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price,
         quantity: quantity + 4,
@@ -3729,6 +4028,7 @@ describe("SamWitchOrderBook", function () {
       {
         // 29
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 8 * tick,
         quantity: quantity,
@@ -3736,6 +4036,7 @@ describe("SamWitchOrderBook", function () {
       {
         // 30
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 2 * tick,
         quantity: quantity + 4,
@@ -3743,14 +4044,14 @@ describe("SamWitchOrderBook", function () {
     ]);
 
     // Use this to output all orders
-    /* outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 8 * tick));
-    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 5 * tick));
-    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 4 * tick));
-    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 2 * tick));
+    /* outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 8 * tick));
+    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 5 * tick));
+    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 4 * tick));
+    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 2 * tick));
 
-    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price));
-    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price - tick));
-    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price - 2 * tick));
+    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price));
+    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price - tick));
+    outputAllOrders(await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price - 2 * tick));
     */
 
     // Price - [orders (orderId)]
@@ -3766,8 +4067,13 @@ describe("SamWitchOrderBook", function () {
     // 99 - [quantity + 4 (20)]
     // 98 - [quantity + 2 (18)]
 
-    await orderBook.cancelOrders([5], [{side: OrderSide.Sell, tokenId, price: price + 8 * tick}]);
-    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 8 * tick)).length).to.eq(8);
+    await orderBook.cancelOrders(
+      [5],
+      [{side: OrderSide.Sell, option: marketAddress, tokenId, price: price + 8 * tick}],
+    );
+    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 8 * tick)).length).to.eq(
+      8,
+    );
 
     // Price - [orders (orderId)]
     // Sell
@@ -3784,6 +4090,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price + 3 * tick,
         quantity: quantity + quantity + 1 + quantity + 2 + quantity + 3 + quantity + 4 + quantity,
@@ -3808,6 +4115,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price,
         quantity: quantity + quantity + 1 + 2,
@@ -3831,13 +4139,14 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price,
         quantity: quantity + quantity + quantity + 3,
       },
     ]);
 
-    let node = await orderBook.getNode(OrderSide.Buy, tokenId, price);
+    let node = await orderBook.getNode(OrderSide.Buy, marketAddress, tokenId, price);
     expect(node.tombstoneOffset).to.eq(1);
 
     // Sell
@@ -3856,6 +4165,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price + 3 * tick,
         quantity: quantity - 6,
@@ -3879,6 +4189,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price - 1,
         quantity: quantity + 4 + quantity - 6 + 3,
@@ -3900,17 +4211,18 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price,
         quantity: quantity,
       },
     ]);
 
-    expect(await orderBook.getHighestBid(tokenId)).to.eq(price);
-    node = await orderBook.getNode(OrderSide.Buy, tokenId, price);
+    expect(await orderBook.getHighestBid(marketAddress, tokenId)).to.eq(price);
+    node = await orderBook.getNode(OrderSide.Buy, marketAddress, tokenId, price);
     expect(node.tombstoneOffset).to.eq(1);
-    expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price)).length).to.eq(1);
-    expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, tokenId, price))[0]).to.deep.eq([
+    expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price)).length).to.eq(1);
+    expect((await orderBook.allOrdersAtPrice(OrderSide.Buy, marketAddress, tokenId, price))[0]).to.deep.eq([
       owner.address,
       quantity,
       33n,
@@ -3932,6 +4244,7 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Buy,
+        option: marketAddress,
         tokenId,
         price: price + 8 * tick,
         quantity:
@@ -3963,9 +4276,15 @@ describe("SamWitchOrderBook", function () {
       },
     ]);
 
-    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 8 * tick)).length).to.eq(3);
-    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 5 * tick)).length).to.eq(0);
-    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 4 * tick)).length).to.eq(0);
+    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 8 * tick)).length).to.eq(
+      3,
+    );
+    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 5 * tick)).length).to.eq(
+      0,
+    );
+    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 4 * tick)).length).to.eq(
+      0,
+    );
 
     // Sell
     // Price - [orders (orderId)]
@@ -3980,15 +4299,18 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 4 * tick,
         quantity: quantity,
       },
     ]);
 
-    node = await orderBook.getNode(OrderSide.Sell, tokenId, price + 4 * tick);
+    node = await orderBook.getNode(OrderSide.Sell, marketAddress, tokenId, price + 4 * tick);
     expect(node.tombstoneOffset).to.eq(2);
-    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 4 * tick)).length).to.eq(1);
+    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 4 * tick)).length).to.eq(
+      1,
+    );
 
     // Sell
     // Price - [orders (orderId)]
@@ -4002,9 +4324,12 @@ describe("SamWitchOrderBook", function () {
     // 98 - [quantity + 2 (18)]
 
     // Cancel the order should remove this order from the tree
-    await orderBook.cancelOrders([34], [{side: OrderSide.Sell, tokenId, price: price + 4 * tick}]);
+    await orderBook.cancelOrders(
+      [34],
+      [{side: OrderSide.Sell, option: marketAddress, tokenId, price: price + 4 * tick}],
+    );
 
-    await expect(orderBook.getNode(OrderSide.Sell, tokenId, price + 4 * tick)).to.be.reverted;
+    await expect(orderBook.getNode(OrderSide.Sell, marketAddress, tokenId, price + 4 * tick)).to.be.reverted;
 
     // Sell
     // Price - [orders (orderId)]
@@ -4020,16 +4345,19 @@ describe("SamWitchOrderBook", function () {
     await orderBook.limitOrders([
       {
         side: OrderSide.Sell,
+        option: marketAddress,
         tokenId,
         price: price + 4 * tick,
         quantity: quantity + 1,
       },
     ]);
 
-    node = await orderBook.getNode(OrderSide.Sell, tokenId, price + 4 * tick);
+    node = await orderBook.getNode(OrderSide.Sell, marketAddress, tokenId, price + 4 * tick);
     expect(node.tombstoneOffset).to.eq(2);
-    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 4 * tick)).length).to.eq(1);
-    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, tokenId, price + 4 * tick))[0]).to.deep.eq([
+    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 4 * tick)).length).to.eq(
+      1,
+    );
+    expect((await orderBook.allOrdersAtPrice(OrderSide.Sell, marketAddress, tokenId, price + 4 * tick))[0]).to.deep.eq([
       owner.address,
       quantity + 1,
       35n,
@@ -4062,8 +4390,6 @@ describe("SamWitchOrderBook", function () {
   };
 
   async function getNextOrderId(orderBook: ISamWitchOrderBook) {
-    const nextOrderIdSlot = 2;
-    const packedSlot = await ethers.provider.getStorage(orderBook, nextOrderIdSlot);
-    return parseInt(packedSlot.slice(2, 12), 16);
+    return Number(await orderBook.nextOrderId());
   }
 });

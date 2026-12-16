@@ -17,6 +17,7 @@ interface ISamWitchOrderBook is IERC1155Receiver {
 
   struct LimitOrder {
     OrderSide side;
+    address option;
     uint256 tokenId;
     uint72 price;
     uint24 quantity;
@@ -24,6 +25,7 @@ interface ISamWitchOrderBook is IERC1155Receiver {
 
   struct MarketOrder {
     OrderSide side;
+    address option;
     uint256 tokenId;
     uint24 quantity;
     uint256 totalCost;
@@ -31,6 +33,7 @@ interface ISamWitchOrderBook is IERC1155Receiver {
 
   struct CancelOrder {
     OrderSide side;
+    address option;
     uint256 tokenId;
     uint72 price;
   }
@@ -38,7 +41,9 @@ interface ISamWitchOrderBook is IERC1155Receiver {
   struct ClaimableTokenInfo {
     address maker;
     uint80 amount;
-    uint16 tokenId;
+    address option;
+    uint256 tokenId;
+    bool isNFT;
   }
 
   // A helper type for a view function to return orders
@@ -48,13 +53,29 @@ interface ISamWitchOrderBook is IERC1155Receiver {
     uint40 id;
   }
 
-  event AddedToBook(address maker, OrderSide side, uint256 orderId, uint256 tokenId, uint256 price, uint256 quantity);
+  event AddedToBook(
+    address maker,
+    OrderSide side,
+    uint256 orderId,
+    address option,
+    uint256 tokenId,
+    uint256 price,
+    uint256 quantity
+  );
   event OrdersMatched(address taker, uint256[] orderIds, uint256[] quantities);
   event OrdersCancelled(address maker, uint256[] orderIds);
-  event FailedToAddToBook(address maker, OrderSide side, uint256 tokenId, uint256 price, uint256 quantity);
+  event FailedToAddToBook(
+    address maker,
+    OrderSide side,
+    address option,
+    uint256 tokenId,
+    uint256 price,
+    uint256 quantity
+  );
   event ClaimedTokens(address user, uint256[] orderIds, uint256 amount);
-  event ClaimedNFTs(address user, uint256[] orderIds, uint256[] tokenIds, uint256[] amounts);
-  event SetTokenIdInfos(uint256[] tokenIds, TokenIdInfo[] tokenInfos);
+  event ClaimedNFTs(address user, uint256[] orderIds, address[] options, uint256[] tokenIds, uint256[] amounts);
+  event SetTokenIdInfos(address option, uint256[] tokenIds, TokenIdInfo[] tokenInfos);
+  event MarketRegistered(address indexed option, uint64 expiry, uint64 tradingEnd);
   event SetMaxOrdersPerPriceLevel(uint256 maxOrdesrsPerPrice);
   event SetFees(address devAddr, uint256 devFee, uint256 burntFee);
 
@@ -77,6 +98,16 @@ interface ISamWitchOrderBook is IERC1155Receiver {
   error ClaimingTooManyOrders();
   error FailedToTakeFromBook(address taker, OrderSide side, uint256 tokenId, uint256 quantityRemaining);
   error TotalCostConditionNotMet();
+  error UnregisteredMarket(address option);
+  error TradingClosed(address option);
+  error InvalidMarket();
+  error InvalidTokenId(uint256 tokenId);
+  error WrongClaimType();
+  error NotRegistry();
+
+  function registerMarket(address option, uint64 tradingEnd) external;
+
+  function nextOrderId() external view returns (uint40);
 
   function marketOrder(MarketOrder calldata order) external;
 
@@ -100,24 +131,26 @@ interface ISamWitchOrderBook is IERC1155Receiver {
 
   function nftsClaimable(uint40[] calldata orderIds) external view returns (uint256[] memory amounts);
 
-  function getHighestBid(uint256 tokenId) external view returns (uint72);
+  function getHighestBid(address option, uint256 tokenId) external view returns (uint72);
 
-  function getLowestAsk(uint256 tokenId) external view returns (uint72);
+  function getLowestAsk(address option, uint256 tokenId) external view returns (uint72);
 
   function getNode(
     OrderSide side,
+    address option,
     uint256 tokenId,
     uint72 price
   ) external view returns (BokkyPooBahsRedBlackTreeLibrary.Node memory);
 
-  function nodeExists(OrderSide side, uint256 tokenId, uint72 price) external view returns (bool);
+  function nodeExists(OrderSide side, address option, uint256 tokenId, uint72 price) external view returns (bool);
 
-  function getTokenIdInfo(uint256 tokenId) external view returns (TokenIdInfo memory);
+  function getTokenIdInfo(address option, uint256 tokenId) external view returns (TokenIdInfo memory);
 
   function getClaimableTokenInfo(uint40 _orderId) external view returns (ClaimableTokenInfo memory);
 
   function allOrdersAtPrice(
     OrderSide side,
+    address option,
     uint256 tokenId,
     uint72 price
   ) external view returns (Order[] memory orderBookEntries);

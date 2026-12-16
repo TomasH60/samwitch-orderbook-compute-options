@@ -14,6 +14,7 @@ import {BokkyPooBahsRedBlackTreeLibrary} from "./BokkyPooBahsRedBlackTreeLibrary
 
 import {IBurnableToken} from "./interfaces/IBurnableToken.sol";
 import {ISamWitchOrderBook} from "./interfaces/ISamWitchOrderBook.sol";
+import {IComputeOptionMarket, IOptionSaleSettlement} from "./interfaces/IComputeOptionMarket.sol";
 
 /// @title SamWitchOrderBook (SWOB)
 /// @author Sam Witch (PaintSwap, Estfor Kingdom) & 0xDoubleSharp
@@ -31,6 +32,10 @@ contract SamWitchOrderBook is
   using BokkyPooBahsRedBlackTreeLibrary for BokkyPooBahsRedBlackTreeLibrary.Node;
   using SafeERC20 for IBurnableToken;
 
+  // Preserve decoding of a linked tree-library error.
+  error KeyCannotBeZero();
+  error PrimarySaleToSeller();
+
   // constants
   uint16 private constant MAX_ORDERS_HIT = 500;
   uint8 private constant NUM_ORDERS_PER_SEGMENT = 4;
@@ -39,8 +44,19 @@ contract SamWitchOrderBook is
 
   uint256 private constant MAX_CLAIMABLE_ORDERS = 200;
 
+  struct MarketInfo {
+    uint64 expiry;
+    uint64 tradingEnd;
+    uint256 seriesCount;
+  }
+
+  struct RoyaltyInfo {
+    address recipient;
+    uint16 fee;
+  }
+
   // slot_0
-  IERC1155 private _nft;
+  address private _registry;
 
   // slot_1
   IBurnableToken private _coin;
@@ -49,22 +65,31 @@ contract SamWitchOrderBook is
   address private _devAddr;
   uint16 private _devFee;
   uint8 private _burntFee;
-  uint16 private _royaltyFee;
   uint16 private _maxOrdersPerPrice;
   uint40 private _nextOrderId;
 
-  // slot_3
-  address private _royaltyRecipient;
-
   // mappings
-  mapping(uint256 tokenId => TokenIdInfo tokenIdInfo) private _tokenIdInfos;
-  mapping(uint256 tokenId => BokkyPooBahsRedBlackTreeLibrary.Tree) private _asks;
-  mapping(uint256 tokenId => BokkyPooBahsRedBlackTreeLibrary.Tree) private _bids;
-  // token id => price => ask(quantity (uint24), id (uint40)) x 4
-  mapping(uint256 tokenId => mapping(uint256 price => bytes32[] segments)) private _asksAtPrice;
-  // token id => price => bid(quantity (uint24), id (uint40)) x 4
-  mapping(uint256 tokenId => mapping(uint256 price => bytes32[] segments)) private _bidsAtPrice;
+  mapping(address option => MarketInfo info) private _markets;
+  mapping(address option => RoyaltyInfo info) private _royalties;
+  mapping(bytes32 series => TokenIdInfo tokenIdInfo) private _tokenIdInfos;
+  mapping(bytes32 series => BokkyPooBahsRedBlackTreeLibrary.Tree) private _asks;
+  mapping(bytes32 series => BokkyPooBahsRedBlackTreeLibrary.Tree) private _bids;
+  mapping(bytes32 series => mapping(uint256 price => bytes32[] segments)) private _asksAtPrice;
+  mapping(bytes32 series => mapping(uint256 price => bytes32[] segments)) private _bidsAtPrice;
   ClaimableTokenInfo[MAX_ORDER_ID] private _tokenClaimables;
+
+  // Per-order fill totals, reset before each matching pass. Fees are rounded per fill.
+  uint256 private _matchedRoyalty;
+  uint256 private _matchedDev;
+  uint256 private _matchedBurn;
+  uint256 private _takerLiquid;
+
+  mapping(address option => bool) private _settlesPrimarySales;
+  mapping(uint256 orderId => uint256 units) private _unsoldAskUnits;
+
+  function bookVersion() external pure returns (uint256) {
+    return 6;
+  }
 
   /// @custom:oz-upgrades-unsafe-allow constructor
   constructor() {
@@ -72,14 +97,14 @@ contract SamWitchOrderBook is
   }
 
   /// @notice Initialize the contract as part of the proxy contract deployment
-  /// @param nft Address of the nft
+  /// @param registry_ Address authorized to register newly created option markets
   /// @param token The quote token
   /// @param devAddr The address to receive trade fees
   /// @param devFee The fee to send to the dev address (max 10%)
   /// @param burntFee The fee to burn (max 2.55%)
   /// @param maxOrdersPerPrice The maximum number of orders allowed at each price level
   function initialize(
-    IERC1155 nft,
+    address registry_,
     address token,
     address devAddr,
     uint16 devFee,
@@ -91,21 +116,63 @@ contract SamWitchOrderBook is
     __ReentrancyGuardTransient_init();
 
     setFees(devAddr, devFee, burntFee);
-    // nft must be an ERC1155 via ERC165
-    require(nft.supportsInterface(type(IERC1155).interfaceId), NotERC1155());
-
-    _nft = nft;
+    require(registry_ != address(0) && token != address(0), ZeroAddress());
+    _registry = registry_;
     _coin = IBurnableToken(token);
-    updateRoyaltyFee();
 
     // The max orders spans segments, so num segments = maxOrdersPrice / NUM_ORDERS_PER_SEGMENT
     setMaxOrdersPerPrice(maxOrdersPerPrice);
     _nextOrderId = 1;
   }
 
+  function registerMarket(address option, uint64 tradingEnd) external override {
+    if (_msgSender() != _registry) revert NotRegistry();
+    if (option.code.length == 0 || _markets[option].expiry != 0) revert InvalidMarket();
+    if (!IERC1155(option).supportsInterface(type(IERC1155).interfaceId)) revert NotERC1155();
+    IComputeOptionMarket market = IComputeOptionMarket(option);
+    uint64 expiry = market.expiry();
+    uint256 count = market.seriesCount();
+    if (count == 0 && market.slotCount() == 0) revert InvalidMarket();
+    if (market.paymentToken() != address(_coin) || tradingEnd <= block.timestamp || tradingEnd > expiry) {
+      revert InvalidMarket();
+    }
+    _markets[option] = MarketInfo(expiry, tradingEnd, count);
+    _settlesPrimarySales[option] = IERC1155(option).supportsInterface(type(IOptionSaleSettlement).interfaceId);
+    updateRoyaltyFee(option);
+    emit MarketRegistered(option, expiry, tradingEnd);
+  }
+
+  function marketInfo(address option) external view returns (MarketInfo memory) {
+    return _markets[option];
+  }
+
+  function registry() external view returns (address) {
+    return _registry;
+  }
+
+  function quoteToken() external view returns (address) {
+    return address(_coin);
+  }
+
+  function nextOrderId() external view override returns (uint40) {
+    return _nextOrderId;
+  }
+
+  function _series(address option, uint256 tokenId) private pure returns (bytes32) {
+    return keccak256(abi.encode(option, tokenId));
+  }
+
+  function _requireTrading(address option, uint256 tokenId) private view {
+    MarketInfo storage info = _markets[option];
+    if (info.expiry == 0) revert UnregisteredMarket(option);
+    if (tokenId >= info.seriesCount) revert InvalidTokenId(tokenId);
+    if (block.timestamp >= info.tradingEnd) revert TradingClosed(option);
+  }
+
   /// @notice Place market order
   /// @param order market order to be placed
   function marketOrder(MarketOrder calldata order) external override nonReentrant {
+    _requireTrading(order.option, order.tokenId);
     // Must fufill the order and be below the total cost (or above depending on the side)
     uint256 coinsToUs;
     uint256 coinsFromUs;
@@ -116,7 +183,7 @@ contract SamWitchOrderBook is
 
     uint256 cost = _makeMarketOrder(order, orderIdsPool, quantitiesPool);
     bool isBuy = order.side == OrderSide.Buy;
-    (uint256 royalty, uint256 dev, uint256 burn) = _calcFees(cost);
+    (uint256 royalty, uint256 dev, uint256 burn) = (_matchedRoyalty, _matchedDev, _matchedBurn);
     if (isBuy) {
       require(cost <= order.totalCost, TotalCostConditionNotMet());
 
@@ -125,8 +192,7 @@ contract SamWitchOrderBook is
       require(cost >= order.totalCost, TotalCostConditionNotMet());
 
       // Transfer tokens to the seller if any have sold
-      uint256 fees = royalty + dev + burn;
-      coinsFromUs = cost - fees;
+      coinsFromUs = _takerLiquid;
     }
 
     if (coinsToUs != 0) {
@@ -138,14 +204,14 @@ contract SamWitchOrderBook is
     }
 
     if (!isBuy) {
-      // Selling, transfer all NFTs to us
-      _safeTransferNFTsToUs(sender, order.tokenId, order.quantity);
+      uint256 primary = _escrowOptions(order.option, sender, order.tokenId, order.quantity);
+      _activateTakerSale(order.option, order.tokenId, order.quantity, primary, orderIdsPool, quantitiesPool);
     } else {
       // Buying transfer the NFTs to the taker
-      _safeTransferNFTsFromUs(sender, order.tokenId, order.quantity);
+      _safeTransferNFTsFromUs(order.option, sender, order.tokenId, order.quantity);
     }
 
-    _sendFees(royalty, dev, burn);
+    _sendFees(royalty, dev, burn, order.option);
   }
 
   /// @notice Place multiple limit orders in the order book
@@ -205,15 +271,14 @@ contract SamWitchOrderBook is
     }
   }
 
-  /// @notice When the _nft royalty changes this updates the fee and recipient. Assumes all token ids have the same royalty
-  function updateRoyaltyFee() public {
-    if (_nft.supportsInterface(type(IERC2981).interfaceId)) {
-      (address royaltyRecipient, uint256 royaltyFee) = IERC2981(address(_nft)).royaltyInfo(1, 10000);
-      _royaltyRecipient = royaltyRecipient;
-      _royaltyFee = uint16(royaltyFee);
+  /// @notice Updates royalty terms for one market. Assumes its token IDs share royalty terms.
+  function updateRoyaltyFee(address option) public {
+    if (_markets[option].expiry == 0) revert UnregisteredMarket(option);
+    if (IERC1155(option).supportsInterface(type(IERC2981).interfaceId)) {
+      (address recipient, uint256 fee) = IERC2981(option).royaltyInfo(0, 10000);
+      _royalties[option] = RoyaltyInfo(recipient, SafeCast.toUint16(fee));
     } else {
-      _royaltyRecipient = address(0);
-      _royaltyFee = 0;
+      delete _royalties[option];
     }
   }
 
@@ -222,7 +287,7 @@ contract SamWitchOrderBook is
   function tokensClaimable(uint40[] calldata orderIds) external view override returns (uint256 amount) {
     for (uint256 i = 0; i < orderIds.length; ++i) {
       ClaimableTokenInfo storage claimableTokenInfo = _tokenClaimables[orderIds[i]];
-      if (claimableTokenInfo.tokenId == 0) {
+      if (!claimableTokenInfo.isNFT) {
         amount += claimableTokenInfo.amount;
       }
     }
@@ -234,7 +299,7 @@ contract SamWitchOrderBook is
     amounts = new uint256[](orderIds.length);
     for (uint256 i = 0; i < orderIds.length; ++i) {
       ClaimableTokenInfo storage claimableTokenInfo = _tokenClaimables[orderIds[i]];
-      if (claimableTokenInfo.tokenId != 0) {
+      if (claimableTokenInfo.isNFT) {
         amounts[i] = claimableTokenInfo.amount;
       }
     }
@@ -242,8 +307,17 @@ contract SamWitchOrderBook is
 
   /// @notice Get the token ID info for a specific token ID
   /// @param tokenId The token ID to get the info for
-  function getTokenIdInfo(uint256 tokenId) external view override returns (TokenIdInfo memory) {
-    return _tokenIdInfos[tokenId];
+  function getTokenIdInfo(address option, uint256 tokenId) external view override returns (TokenIdInfo memory) {
+    return _tokenIdInfos[_series(option, tokenId)];
+  }
+
+  /// @notice A registered market announces an immutable offer created during minting.
+  function registerOffer(uint256 tokenId) external {
+    MarketInfo storage info = _markets[msg.sender];
+    if (info.expiry == 0) revert UnregisteredMarket(msg.sender);
+    if (tokenId != info.seriesCount) revert InvalidTokenId(tokenId);
+    info.seriesCount = tokenId + 1;
+    _tokenIdInfos[_series(msg.sender, tokenId)] = TokenIdInfo(1, 1);
   }
 
   function getClaimableTokenInfo(uint40 orderId) external view override returns (ClaimableTokenInfo memory) {
@@ -252,14 +326,14 @@ contract SamWitchOrderBook is
 
   /// @notice Get the highest bid for a specific token ID
   /// @param tokenId The token ID to get the highest bid for
-  function getHighestBid(uint256 tokenId) public view override returns (uint72) {
-    return _bids[tokenId].last();
+  function getHighestBid(address option, uint256 tokenId) public view override returns (uint72) {
+    return _bids[_series(option, tokenId)].last();
   }
 
   /// @notice Get the lowest ask for a specific token ID
   /// @param tokenId The token ID to get the lowest ask for
-  function getLowestAsk(uint256 tokenId) public view override returns (uint72) {
-    return _asks[tokenId].first();
+  function getLowestAsk(address option, uint256 tokenId) public view override returns (uint72) {
+    return _asks[_series(option, tokenId)].first();
   }
 
   /// @notice Get the order book entry for a specific order ID
@@ -268,13 +342,15 @@ contract SamWitchOrderBook is
   /// @param price The price level to get the order for
   function getNode(
     OrderSide side,
+    address option,
     uint256 tokenId,
     uint72 price
   ) external view override returns (BokkyPooBahsRedBlackTreeLibrary.Node memory) {
+    bytes32 series = _series(option, tokenId);
     if (side == OrderSide.Buy) {
-      return _bids[tokenId].getNode(price);
+      return _bids[series].getNode(price);
     } else {
-      return _asks[tokenId].getNode(price);
+      return _asks[series].getNode(price);
     }
   }
 
@@ -282,11 +358,17 @@ contract SamWitchOrderBook is
   /// @param side The side of the order book to get the order from
   /// @param tokenId The token ID to get the order for
   /// @param price The price level to get the order for
-  function nodeExists(OrderSide side, uint256 tokenId, uint72 price) external view override returns (bool) {
+  function nodeExists(
+    OrderSide side,
+    address option,
+    uint256 tokenId,
+    uint72 price
+  ) external view override returns (bool) {
+    bytes32 series = _series(option, tokenId);
     if (side == OrderSide.Buy) {
-      return _bids[tokenId].exists(price);
+      return _bids[series].exists(price);
     } else {
-      return _asks[tokenId].exists(price);
+      return _asks[series].exists(price);
     }
   }
 
@@ -296,28 +378,33 @@ contract SamWitchOrderBook is
   /// @param price The price level to get orders for
   function allOrdersAtPrice(
     OrderSide side,
+    address option,
     uint256 tokenId,
     uint72 price
   ) external view override returns (Order[] memory) {
+    bytes32 series = _series(option, tokenId);
     if (side == OrderSide.Buy) {
-      return _allOrdersAtPriceSide(_bidsAtPrice[tokenId][price], _bids[tokenId], price);
+      return _allOrdersAtPriceSide(_bidsAtPrice[series][price], _bids[series], price);
     } else {
-      return _allOrdersAtPriceSide(_asksAtPrice[tokenId][price], _asks[tokenId], price);
+      return _allOrdersAtPriceSide(_asksAtPrice[series][price], _asks[series], price);
     }
   }
 
-  function _limitOrders(LimitOrder[] calldata orders) private {
-    uint256 royalty;
+  struct LimitTotals {
     uint256 dev;
     uint256 burn;
     uint256 coinsToUs;
     uint256 coinsFromUs;
-    uint256 nftLengthToUs;
-    uint256[] memory nftIdsToUs = new uint256[](orders.length);
-    uint256[] memory nftAmountsToUs = new uint256[](orders.length);
     uint256 nftLengthFromUs;
+    uint40 currentOrderId;
+  }
+
+  function _limitOrders(LimitOrder[] calldata orders) private {
+    LimitTotals memory totals;
+    address[] memory nftOptionsFromUs = new address[](orders.length);
     uint256[] memory nftIdsFromUs = new uint256[](orders.length);
     uint256[] memory nftAmountsFromUs = new uint256[](orders.length);
+    uint256[] memory royaltyAmounts = new uint256[](orders.length);
     address sender = _msgSender();
 
     // Reuse this array in all the orders
@@ -325,80 +412,83 @@ contract SamWitchOrderBook is
     uint256[] memory quantitiesPool = new uint256[](MAX_ORDERS_HIT);
 
     // read the next order ID so we can increment in memory
-    uint40 currentOrderId = _nextOrderId;
+    totals.currentOrderId = _nextOrderId;
     for (uint256 i = 0; i < orders.length; ++i) {
       LimitOrder calldata limitOrder = orders[i];
+      _requireTrading(limitOrder.option, limitOrder.tokenId);
       (uint24 quantityAddedToBook, uint24 failedQuantity, uint256 cost) = _makeLimitOrder(
-        currentOrderId,
+        totals.currentOrderId,
         limitOrder,
         orderIdsPool,
         quantitiesPool
       );
       if (quantityAddedToBook != 0) {
-        ++currentOrderId;
+        ++totals.currentOrderId;
       }
 
-      uint256 feesOrder;
       if (cost != 0) {
-        (uint256 royaltyOrder, uint256 devOrder, uint256 burnOrder) = _calcFees(cost);
-        royalty += royaltyOrder;
-        dev += devOrder;
-        burn += burnOrder;
-        feesOrder = royaltyOrder + devOrder + burnOrder;
+        (uint256 royaltyOrder, uint256 devOrder, uint256 burnOrder) = (_matchedRoyalty, _matchedDev, _matchedBurn);
+        royaltyAmounts[i] = royaltyOrder;
+        totals.dev += devOrder;
+        totals.burn += burnOrder;
       }
 
       if (limitOrder.side == OrderSide.Buy) {
-        coinsToUs += cost + uint256(limitOrder.price) * quantityAddedToBook;
+        totals.coinsToUs += cost + uint256(limitOrder.price) * quantityAddedToBook;
         if (cost != 0) {
           // Transfer the NFTs taken from the order book straight to the taker
-          nftIdsFromUs[nftLengthFromUs] = limitOrder.tokenId;
-          nftAmountsFromUs[nftLengthFromUs] = uint256(limitOrder.quantity) - quantityAddedToBook;
-          ++nftLengthFromUs;
+          nftOptionsFromUs[totals.nftLengthFromUs] = limitOrder.option;
+          nftIdsFromUs[totals.nftLengthFromUs] = limitOrder.tokenId;
+          nftAmountsFromUs[totals.nftLengthFromUs] =
+            uint256(limitOrder.quantity) -
+            quantityAddedToBook -
+            failedQuantity;
+          ++totals.nftLengthFromUs;
         }
       } else {
-        // Selling, transfer all NFTs to us
         uint256 amount = limitOrder.quantity - failedQuantity;
         if (amount != 0) {
-          nftIdsToUs[nftLengthToUs] = limitOrder.tokenId;
-          nftAmountsToUs[nftLengthToUs] = amount;
-          ++nftLengthToUs;
+          uint256 primary = _escrowOptions(limitOrder.option, sender, limitOrder.tokenId, amount);
+          uint256 restingPrimary = primary < quantityAddedToBook ? primary : quantityAddedToBook;
+          if (restingPrimary != 0) _unsoldAskUnits[totals.currentOrderId - 1] = restingPrimary;
+          _activateTakerSale(
+            limitOrder.option,
+            limitOrder.tokenId,
+            amount - quantityAddedToBook,
+            primary - restingPrimary,
+            orderIdsPool,
+            quantitiesPool
+          );
         }
 
         // Transfer tokens to the seller if any have sold
-        coinsFromUs += cost - feesOrder;
+        totals.coinsFromUs += _takerLiquid;
       }
     }
 
     // update the state if any orders were added to the book
-    if (currentOrderId != _nextOrderId) {
-      _nextOrderId = currentOrderId;
+    if (totals.currentOrderId != _nextOrderId) {
+      _nextOrderId = totals.currentOrderId;
     }
 
-    if (coinsToUs != 0) {
-      _coin.safeTransferFrom(sender, address(this), coinsToUs);
+    if (totals.coinsToUs != 0) {
+      _coin.safeTransferFrom(sender, address(this), totals.coinsToUs);
     }
 
-    if (coinsFromUs != 0) {
-      _coin.safeTransfer(sender, coinsFromUs);
+    if (totals.coinsFromUs != 0) {
+      _coin.safeTransfer(sender, totals.coinsFromUs);
     }
 
-    if (nftLengthToUs != 0) {
-      assembly ("memory-safe") {
-        mstore(nftIdsToUs, nftLengthToUs)
-        mstore(nftAmountsToUs, nftLengthToUs)
+    if (totals.nftLengthFromUs != 0) {
+      for (uint256 i = 0; i < totals.nftLengthFromUs; ++i) {
+        _safeTransferNFTsFromUs(nftOptionsFromUs[i], sender, nftIdsFromUs[i], nftAmountsFromUs[i]);
       }
-      _safeBatchTransferNFTsToUs(sender, nftIdsToUs, nftAmountsToUs);
     }
 
-    if (nftLengthFromUs != 0) {
-      assembly ("memory-safe") {
-        mstore(nftIdsFromUs, nftLengthFromUs)
-        mstore(nftAmountsFromUs, nftLengthFromUs)
-      }
-      _safeBatchTransferNFTsFromUs(sender, nftIdsFromUs, nftAmountsFromUs);
+    _sendFees(0, totals.dev, totals.burn, address(0));
+    for (uint256 i = 0; i < orders.length; ++i) {
+      if (royaltyAmounts[i] != 0) _sendFees(royaltyAmounts[i], 0, 0, orders[i].option);
     }
-
-    _sendFees(royalty, dev, burn);
   }
 
   /// @notice Cancel multiple orders in the order book
@@ -410,24 +500,22 @@ contract SamWitchOrderBook is
     address sender = _msgSender();
 
     uint256 coinsFromUs = 0;
-    uint256 nftsFromUs = 0;
     uint256 numberOfOrders = orderIds.length;
-    uint256[] memory nftIdsFromUs = new uint256[](numberOfOrders);
-    uint256[] memory nftAmountsFromUs = new uint256[](numberOfOrders);
     for (uint256 i = 0; i < numberOfOrders; ++i) {
       CancelOrder calldata cancelOrder = orders[i];
       (OrderSide side, uint256 tokenId, uint72 price) = (cancelOrder.side, cancelOrder.tokenId, cancelOrder.price);
+      bytes32 series = _series(cancelOrder.option, tokenId);
 
       if (side == OrderSide.Buy) {
-        uint256 quantity = _cancelOrdersSide(orderIds[i], price, _bidsAtPrice[tokenId][price], _bids[tokenId]);
+        uint256 quantity = _cancelOrdersSide(orderIds[i], price, _bidsAtPrice[series][price], _bids[series]);
         // Send the remaining token back to them
         coinsFromUs += quantity * price;
       } else {
-        uint256 quantity = _cancelOrdersSide(orderIds[i], price, _asksAtPrice[tokenId][price], _asks[tokenId]);
+        uint256 quantity = _cancelOrdersSide(orderIds[i], price, _asksAtPrice[series][price], _asks[series]);
         // Send the remaining NFTs back to them
-        nftIdsFromUs[nftsFromUs] = tokenId;
-        nftAmountsFromUs[nftsFromUs] = quantity;
-        ++nftsFromUs;
+        uint256 primary = _unsoldAskUnits[orderIds[i]];
+        delete _unsoldAskUnits[orderIds[i]];
+        _releaseOptions(cancelOrder.option, sender, tokenId, quantity, primary);
       }
     }
 
@@ -437,16 +525,6 @@ contract SamWitchOrderBook is
     if (coinsFromUs != 0) {
       _coin.safeTransfer(sender, coinsFromUs);
     }
-
-    // Send the NFTs
-    if (nftsFromUs != 0) {
-      // shrink the size
-      assembly ("memory-safe") {
-        mstore(nftIdsFromUs, nftsFromUs)
-        mstore(nftAmountsFromUs, nftsFromUs)
-      }
-      _safeBatchTransferNFTsFromUs(sender, nftIdsFromUs, nftAmountsFromUs);
-    }
   }
 
   function _claimTokens(uint256[] calldata orderIds) private {
@@ -455,6 +533,7 @@ contract SamWitchOrderBook is
     for (uint256 i = 0; i < orderIds.length; ++i) {
       uint40 orderId = SafeCast.toUint40(orderIds[i]);
       ClaimableTokenInfo storage claimableTokenInfo = _tokenClaimables[orderId];
+      if (claimableTokenInfo.isNFT) revert WrongClaimType();
       uint256 claimableAmount = claimableTokenInfo.amount;
       require(claimableAmount != 0, NothingToClaim());
       require(claimableTokenInfo.maker == _msgSender(), NotMaker());
@@ -474,11 +553,14 @@ contract SamWitchOrderBook is
 
     uint256[] memory nftAmountsFromUs = new uint256[](orderIds.length);
     uint256[] memory tokenIds = new uint256[](orderIds.length);
+    address[] memory options = new address[](orderIds.length);
     for (uint256 i = 0; i < tokenIds.length; ++i) {
       uint40 orderId = SafeCast.toUint40(orderIds[i]);
       ClaimableTokenInfo storage claimableTokenInfo = _tokenClaimables[orderId];
+      if (!claimableTokenInfo.isNFT) revert WrongClaimType();
       uint256 tokenId = claimableTokenInfo.tokenId;
       tokenIds[i] = tokenId;
+      options[i] = claimableTokenInfo.option;
       uint256 claimableAmount = claimableTokenInfo.amount;
       require(claimableAmount != 0, NothingToClaim());
       require(_tokenClaimables[orderId].maker == _msgSender(), NotMaker());
@@ -487,19 +569,22 @@ contract SamWitchOrderBook is
       _tokenClaimables[orderId].amount = 0;
     }
 
-    _safeBatchTransferNFTsFromUs(_msgSender(), tokenIds, nftAmountsFromUs);
-    emit ClaimedNFTs(_msgSender(), orderIds, tokenIds, nftAmountsFromUs);
+    for (uint256 i = 0; i < orderIds.length; ++i) {
+      _safeTransferNFTsFromUs(options[i], _msgSender(), tokenIds[i], nftAmountsFromUs[i]);
+    }
+    emit ClaimedNFTs(_msgSender(), orderIds, options, tokenIds, nftAmountsFromUs);
   }
 
   function _takeFromOrderBookSide(
-    uint256 tokenId,
+    address option,
+    bytes32 series,
     uint72 price,
     uint24 quantity,
     uint256[] memory orderIdsPool,
     uint256[] memory quantitiesPool,
     OrderSide side, // which side are you taking from
-    mapping(uint256 tokenId => mapping(uint256 price => bytes32[] segments)) storage segmentsAtPrice,
-    mapping(uint256 tokenId => BokkyPooBahsRedBlackTreeLibrary.Tree) storage tree
+    mapping(bytes32 series => mapping(uint256 price => bytes32[] segments)) storage segmentsAtPrice,
+    mapping(bytes32 series => BokkyPooBahsRedBlackTreeLibrary.Tree) storage tree
   ) private returns (uint24 quantityRemaining, uint256 cost) {
     quantityRemaining = quantity;
 
@@ -512,7 +597,7 @@ contract SamWitchOrderBook is
     bool isTakingFromBuy = side == OrderSide.Buy;
     uint256 numberOfOrders;
     while (quantityRemaining != 0) {
-      uint72 bestPrice = isTakingFromBuy ? getHighestBid(tokenId) : getLowestAsk(tokenId);
+      uint72 bestPrice = isTakingFromBuy ? tree[series].last() : tree[series].first();
       if (bestPrice == 0 || (isTakingFromBuy ? bestPrice < price : bestPrice > price)) {
         // No more orders left
         break;
@@ -520,8 +605,8 @@ contract SamWitchOrderBook is
 
       // Loop through all at this order
       uint256 numSegmentsFullyConsumed = 0;
-      bytes32[] storage segments = segmentsAtPrice[tokenId][bestPrice];
-      BokkyPooBahsRedBlackTreeLibrary.Node storage node = tree[tokenId].getNode(bestPrice);
+      bytes32[] storage segments = segmentsAtPrice[series][bestPrice];
+      BokkyPooBahsRedBlackTreeLibrary.Node storage node = tree[series].getNode(bestPrice);
 
       bool eatIntoLastOrder;
       uint256 numOrdersWithinLastSegmentFullyConsumed;
@@ -567,12 +652,26 @@ contract SamWitchOrderBook is
           uint256 tradeCost = quantityNFTClaimable * bestPrice;
           cost += tradeCost;
 
+          (uint256 royalty, uint256 dev, uint256 burn) = _calcFees(tradeCost, option);
+          _matchedRoyalty += royalty;
+          _matchedDev += dev;
+          _matchedBurn += burn;
+          uint256 liquid = tradeCost - royalty - dev - burn;
           ClaimableTokenInfo storage claimableTokenInfo = _tokenClaimables[orderId];
           if (isTakingFromBuy) {
             claimableTokenInfo.amount += uint80(quantityNFTClaimable);
+            _takerLiquid += liquid;
           } else {
-            uint256 fees = _calcFee(tradeCost);
-            claimableTokenInfo.amount += uint80(tradeCost - fees);
+            claimableTokenInfo.amount += uint80(liquid);
+            uint256 primary = _unsoldAskUnits[orderId];
+            uint256 resale = quantityL3 - primary;
+            if (quantityNFTClaimable > resale) {
+              uint256 sold = quantityNFTClaimable - resale;
+              address seller = claimableTokenInfo.maker;
+              if (seller == _msgSender()) revert PrimarySaleToSeller();
+              _unsoldAskUnits[orderId] = primary - sold;
+              IOptionSaleSettlement(option).activateOptions(seller, claimableTokenInfo.tokenId, sold);
+            }
           }
 
           orderIdsPool[numberOfOrders] = orderId;
@@ -595,11 +694,11 @@ contract SamWitchOrderBook is
 
       if (numSegmentsFullyConsumed != 0) {
         uint256 tombstoneOffset = node.tombstoneOffset;
-        tree[tokenId].edit(bestPrice, uint32(numSegmentsFullyConsumed));
+        tree[series].edit(bestPrice, uint32(numSegmentsFullyConsumed));
 
         // Consumed all orders at this price level, so remove it from the tree
         if (numSegmentsFullyConsumed == segments.length - tombstoneOffset) {
-          tree[tokenId].remove(bestPrice); // TODO: A ranged delete would be nice
+          tree[series].remove(bestPrice); // TODO: A ranged delete would be nice
         }
       }
 
@@ -612,7 +711,7 @@ contract SamWitchOrderBook is
         }
         if (uint256(segment) == 0) {
           // All orders in the segment are consumed, delete from tree
-          tree[tokenId].remove(bestPrice);
+          tree[series].remove(bestPrice);
         }
 
         segments[lastSegment] = segment;
@@ -634,16 +733,22 @@ contract SamWitchOrderBook is
 
   function _takeFromOrderBook(
     OrderSide side,
-    uint256 tokenId,
+    address option,
+    bytes32 series,
     uint72 price,
     uint24 quantity,
     uint256[] memory orderIdsPool,
     uint256[] memory quantitiesPool
   ) private returns (uint24 quantityRemaining, uint256 cost) {
+    _matchedRoyalty = 0;
+    _matchedDev = 0;
+    _matchedBurn = 0;
+    _takerLiquid = 0;
     // Take as much as possible from the order book
     if (side == OrderSide.Buy) {
       (quantityRemaining, cost) = _takeFromOrderBookSide(
-        tokenId,
+        option,
+        series,
         price,
         quantity,
         orderIdsPool,
@@ -654,7 +759,8 @@ contract SamWitchOrderBook is
       );
     } else {
       (quantityRemaining, cost) = _takeFromOrderBookSide(
-        tokenId,
+        option,
+        series,
         price,
         quantity,
         orderIdsPool,
@@ -738,7 +844,8 @@ contract SamWitchOrderBook is
   ) private returns (uint256 cost) {
     require(order.quantity != 0, NoQuantity());
 
-    uint128 tick = _tokenIdInfos[order.tokenId].tick;
+    bytes32 series = _series(order.option, order.tokenId);
+    uint128 tick = _tokenIdInfos[series].tick;
 
     require(tick != 0, TokenDoesntExist(order.tokenId));
 
@@ -746,7 +853,8 @@ contract SamWitchOrderBook is
     uint72 price = order.side == OrderSide.Buy ? type(uint72).max : 0;
     (quantityRemaining, cost) = _takeFromOrderBook(
       order.side,
-      order.tokenId,
+      order.option,
+      series,
       price,
       order.quantity,
       orderIdsPool,
@@ -765,7 +873,9 @@ contract SamWitchOrderBook is
     require(limitOrder.quantity != 0, NoQuantity());
     require(limitOrder.price != 0, PriceZero());
 
-    uint128 tick = _tokenIdInfos[limitOrder.tokenId].tick;
+    bytes32 series = _series(limitOrder.option, limitOrder.tokenId);
+    TokenIdInfo memory tokenInfo = _tokenIdInfos[series];
+    uint128 tick = tokenInfo.tick;
 
     require(tick != 0, TokenDoesntExist(limitOrder.tokenId));
     require(limitOrder.price % tick == 0, PriceNotMultipleOfTick(tick));
@@ -773,7 +883,8 @@ contract SamWitchOrderBook is
     uint24 quantityRemaining;
     (quantityRemaining, cost) = _takeFromOrderBook(
       limitOrder.side,
-      limitOrder.tokenId,
+      limitOrder.option,
+      series,
       limitOrder.price,
       limitOrder.quantity,
       orderIdsPool,
@@ -781,12 +892,27 @@ contract SamWitchOrderBook is
     );
 
     // Add the rest to the order book if has the minimum required, in order to keep order books healthy
-    if (quantityRemaining >= _tokenIdInfos[limitOrder.tokenId].minQuantity) {
+    if (quantityRemaining >= tokenInfo.minQuantity) {
       quantityAddedToBook = quantityRemaining;
-      _addToBook(newOrderId, tick, limitOrder.side, limitOrder.tokenId, limitOrder.price, quantityAddedToBook);
+      _addToBook(
+        newOrderId,
+        tick,
+        limitOrder.side,
+        limitOrder.option,
+        limitOrder.tokenId,
+        limitOrder.price,
+        quantityAddedToBook
+      );
     } else if (quantityRemaining != 0) {
       failedQuantity = quantityRemaining;
-      emit FailedToAddToBook(_msgSender(), limitOrder.side, limitOrder.tokenId, limitOrder.price, failedQuantity);
+      emit FailedToAddToBook(
+        _msgSender(),
+        limitOrder.side,
+        limitOrder.option,
+        limitOrder.tokenId,
+        limitOrder.price,
+        failedQuantity
+      );
     }
   }
 
@@ -865,39 +991,43 @@ contract SamWitchOrderBook is
     uint40 newOrderId,
     uint128 tick,
     OrderSide side,
+    address option,
     uint256 tokenId,
     uint72 price,
     uint24 quantity
   ) private {
     _tokenClaimables[newOrderId] = ClaimableTokenInfo({
       maker: _msgSender(),
-      tokenId: uint16(OrderSide.Buy == side ? tokenId : 0),
-      amount: 0
+      amount: 0,
+      option: option,
+      tokenId: tokenId,
+      isNFT: side == OrderSide.Buy
     });
 
     // Price can update if the price level is at capacity
+    bytes32 series = _series(option, tokenId);
     if (side == OrderSide.Buy) {
-      price = _addToBookSide(_bidsAtPrice[tokenId], _bids[tokenId], price, newOrderId, quantity, -int128(tick));
+      price = _addToBookSide(_bidsAtPrice[series], _bids[series], price, newOrderId, quantity, -int128(tick));
     } else {
-      price = _addToBookSide(_asksAtPrice[tokenId], _asks[tokenId], price, newOrderId, quantity, int128(tick));
+      price = _addToBookSide(_asksAtPrice[series], _asks[series], price, newOrderId, quantity, int128(tick));
     }
-    emit AddedToBook(_msgSender(), side, newOrderId, tokenId, price, quantity);
+    emit AddedToBook(_msgSender(), side, newOrderId, option, tokenId, price, quantity);
   }
 
-  function _calcFee(uint256 cost) private view returns (uint256 fees) {
-    (uint256 royalty, uint256 dev, uint256 burn) = _calcFees(cost);
+  function _calcFee(uint256 cost, address option) private view returns (uint256 fees) {
+    (uint256 royalty, uint256 dev, uint256 burn) = _calcFees(cost, option);
     fees = royalty + dev + burn;
   }
 
-  function _calcFees(uint256 cost) private view returns (uint256 royalty, uint256 dev, uint256 burn) {
-    royalty = (cost * _royaltyFee) / 10000;
+  function _calcFees(uint256 cost, address option) private view returns (uint256 royalty, uint256 dev, uint256 burn) {
+    royalty = (cost * _royalties[option].fee) / 10000;
     dev = (cost * _devFee) / 10000;
     burn = (cost * _burntFee) / 10000;
   }
 
-  function _sendFees(uint256 royalty, uint256 dev, uint256 burn) private {
+  function _sendFees(uint256 royalty, uint256 dev, uint256 burn, address option) private {
     if (royalty != 0) {
-      _coin.safeTransfer(_royaltyRecipient, royalty);
+      _coin.safeTransfer(_royalties[option].recipient, royalty);
     }
 
     if (dev != 0) {
@@ -1012,20 +1142,45 @@ contract SamWitchOrderBook is
     return ~(bytes32(uint256(0xffffffffffffffff)) << (offsetIndex * 64));
   }
 
-  function _safeBatchTransferNFTsToUs(address from, uint256[] memory tokenIds, uint256[] memory amounts) private {
-    _nft.safeBatchTransferFrom(from, address(this), tokenIds, amounts, "");
+  function _escrowOptions(address option, address seller, uint256 tokenId, uint256 amount) private returns (uint256) {
+    if (_settlesPrimarySales[option]) return IOptionSaleSettlement(option).escrowOptions(seller, tokenId, amount);
+    IERC1155(option).safeTransferFrom(seller, address(this), tokenId, amount, "");
+    return 0;
   }
 
-  function _safeBatchTransferNFTsFromUs(address to, uint256[] memory tokenIds, uint256[] memory amounts) private {
-    _nft.safeBatchTransferFrom(address(this), to, tokenIds, amounts, "");
+  function _activateTakerSale(
+    address option,
+    uint256 tokenId,
+    uint256 filled,
+    uint256 primary,
+    uint256[] memory orderIds,
+    uint256[] memory quantities
+  ) private {
+    if (primary == 0) return;
+    address seller = _msgSender();
+    uint256 resale = filled - primary;
+    for (uint256 i; i < orderIds.length; ++i) {
+      uint256 quantity = quantities[i];
+      if (quantity > resale) {
+        if (_tokenClaimables[orderIds[i]].maker == seller) revert PrimarySaleToSeller();
+        resale = 0;
+      } else {
+        resale -= quantity;
+      }
+    }
+    IOptionSaleSettlement(option).activateOptions(seller, tokenId, primary);
   }
 
-  function _safeTransferNFTsToUs(address from, uint256 tokenId, uint256 amount) private {
-    _nft.safeTransferFrom(from, address(this), tokenId, amount, "");
+  function _releaseOptions(address option, address to, uint256 tokenId, uint256 amount, uint256 primary) private {
+    if (_settlesPrimarySales[option]) {
+      IOptionSaleSettlement(option).releaseOptions(to, tokenId, amount, primary);
+    } else {
+      IERC1155(option).safeTransferFrom(address(this), to, tokenId, amount, "");
+    }
   }
 
-  function _safeTransferNFTsFromUs(address to, uint256 tokenId, uint256 amount) private {
-    _nft.safeTransferFrom(address(this), to, tokenId, amount, "");
+  function _safeTransferNFTsFromUs(address option, address to, uint256 tokenId, uint256 amount) private {
+    _releaseOptions(option, to, tokenId, amount, 0);
   }
 
   /// @notice Set the maximum amount of orders allowed at a specific price level
@@ -1040,19 +1195,26 @@ contract SamWitchOrderBook is
   ///         placed and the minimum of specific tokenIds in this nft collection.
   /// @param tokenIds Array of token IDs for which to set TokenInfo
   /// @param tokenIdInfos Array of TokenInfo to be set
-  function setTokenIdInfos(uint256[] calldata tokenIds, TokenIdInfo[] calldata tokenIdInfos) external onlyOwner {
+  function setTokenIdInfos(
+    address option,
+    uint256[] calldata tokenIds,
+    TokenIdInfo[] calldata tokenIdInfos
+  ) external onlyOwner {
     require(tokenIds.length == tokenIdInfos.length, LengthMismatch());
+    if (_markets[option].expiry == 0) revert UnregisteredMarket(option);
 
     for (uint256 i = 0; i < tokenIds.length; ++i) {
+      if (tokenIds[i] >= _markets[option].seriesCount) revert InvalidTokenId(tokenIds[i]);
+      bytes32 series = _series(option, tokenIds[i]);
       // Cannot change tick once set
-      uint256 existingTick = _tokenIdInfos[tokenIds[i]].tick;
+      uint256 existingTick = _tokenIdInfos[series].tick;
       uint256 newTick = tokenIdInfos[i].tick;
 
       require(!(existingTick != 0 && newTick != 0 && existingTick != newTick), TickCannotBeChanged());
-      _tokenIdInfos[tokenIds[i]] = tokenIdInfos[i];
+      _tokenIdInfos[series] = tokenIdInfos[i];
     }
 
-    emit SetTokenIdInfos(tokenIds, tokenIdInfos);
+    emit SetTokenIdInfos(option, tokenIds, tokenIdInfos);
   }
 
   /// @notice Set the fees for the contract

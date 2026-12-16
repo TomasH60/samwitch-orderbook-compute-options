@@ -1,43 +1,53 @@
-import hre, {ethers, upgrades} from "hardhat";
-import {networkConstants} from "../constants/network_constants";
-import {verifyContracts} from "./helpers";
+import {getBookFactory} from "./bookFactory";
+import {ethers, upgrades} from "hardhat";
 import {SamWitchOrderBook} from "../typechain-types";
 
-// Deploy everything
 async function main() {
-  const [owner] = await ethers.getSigners();
-  console.log(
-    `Deploying contracts with the account: ${owner.address} on chain id: ${(await ethers.provider.getNetwork()).chainId}`,
-  );
-
-  const coins = "0x85dec8c4B2680793661bCA91a8F129607571863d";
-  const dev = "0x045eF160107eD663D10c5a31c7D2EC5527eea1D0";
-  // estforItemsLive = 0x4b9c90ebb1fa98d9724db46c4689994b46706f5a
-  let estforItems = "0x1dae89b469d15b0ded980007dfdc8e68c363203d";
-  if ((await ethers.provider.getNetwork()).chainId == 31337n) {
-    const erc1155 = await ethers.deployContract("TestERC1155", [dev]);
-    estforItems = await erc1155.getAddress();
+  const registry = process.env.REGISTRY_ADDRESS;
+  const usdc = process.env.USDC_ADDRESS;
+  if (!registry || !usdc) throw new Error("Set REGISTRY_ADDRESS and USDC_ADDRESS");
+  if ((await ethers.provider.getCode(registry)) === "0x" || (await ethers.provider.getCode(usdc)) === "0x") {
+    throw new Error("Registry and USDC must already be deployed on this network");
   }
 
-  // Deploy SamWitchOrderBook
-  const maxOrdersPerPrice = 100;
-  const SamWitchOrderBook = await ethers.getContractFactory("SamWitchOrderBook");
-  const swob = (await upgrades.deployProxy(SamWitchOrderBook, [estforItems, coins, dev, 30, 30, maxOrdersPerPrice], {
-    kind: "uups",
-    timeout: 600 * 1000, // 10 minutes
-  })) as unknown as SamWitchOrderBook;
-  await swob.waitForDeployment();
-  console.log("Deployed SamWitchOrderBook to:", await swob.getAddress());
+  const [deployer] = await ethers.getSigners();
+  const registryContract = new ethers.Contract(
+    registry,
+    [
+      "function USDC() view returns (address)",
+      "function marketVersion() view returns (uint256)",
+      "function OWNER() view returns (address)",
+      "function orderBook() view returns (address)",
+      "function setOrderBook(address) external",
+    ],
+    deployer,
+  );
+  const version = await registryContract.marketVersion();
+  if (![5n, 6n, 7n, 8n, 9n, 10n].includes(version)) {
+    throw new Error("Deploy a compute option registry with version 5, 6, 7, 8, 9, or 10 first");
+  }
+  if ((await registryContract.USDC()).toLowerCase() !== usdc.toLowerCase()) {
+    throw new Error("USDC_ADDRESS does not match the registry's quote token");
+  }
+  if ((await registryContract.orderBook()) !== ethers.ZeroAddress) {
+    throw new Error("The registry already has an order book");
+  }
 
-  const {shouldVerify} = await networkConstants(hre);
-  if (shouldVerify) {
-    try {
-      const addresses: string[] = [await swob.getAddress()];
-      console.log("Verifying contracts...");
-      await verifyContracts(addresses);
-    } catch (e) {
-      console.log(e);
-    }
+  const Book = await getBookFactory();
+  const book = (await upgrades.deployProxy(Book, [registry, usdc, ethers.ZeroAddress, 0, 0, 100], {
+    kind: "uups",
+    unsafeAllow: ["external-library-linking"],
+    timeout: 600_000,
+  })) as unknown as SamWitchOrderBook;
+  await book.waitForDeployment();
+  console.log("Global orderbook proxy:", await book.getAddress());
+  console.log("Registry:", registry);
+  console.log("USDC:", usdc);
+  if ((await registryContract.OWNER()).toLowerCase() === deployer.address.toLowerCase()) {
+    await (await registryContract.setOrderBook(await book.getAddress())).wait();
+    console.log("Connected order book to registry");
+  } else {
+    console.log("Call ComputeOptionRegistry.setOrderBook(proxy) from the registry owner.");
   }
 }
 

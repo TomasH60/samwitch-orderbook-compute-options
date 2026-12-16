@@ -1,9 +1,12 @@
+import {getBookFactory} from "./bookFactory";
 import {ethers, upgrades} from "hardhat";
 import {OrderSide, swobAddress} from "./helpers";
 import {SamWitchOrderBook} from "../typechain-types";
 import {EventLog} from "ethers";
 
 async function main() {
+  const option = process.env.OPTION_ADDRESS;
+  if (!option) throw new Error("Set OPTION_ADDRESS");
   const network = await ethers.provider.getNetwork();
   console.log(`ChainId: ${network.chainId}`);
 
@@ -11,16 +14,17 @@ async function main() {
   const user = await ethers.getImpersonatedSigner("0xEC08Fa2f34dD9ab9A53b956ddDAA17e9972Ee006");
   const timeout = 600 * 1000; // 10 minutes
 
-  const SamWitchOrderBook = (await ethers.getContractFactory("SamWitchOrderBook")).connect(owner);
+  const SamWitchOrderBook = (await getBookFactory()).connect(owner);
   const swob = (await upgrades.upgradeProxy(swobAddress, SamWitchOrderBook, {
     kind: "uups",
+    unsafeAllow: ["external-library-linking"],
     timeout,
   })) as unknown as SamWitchOrderBook;
   await swob.waitForDeployment();
 
   const tx = await swob
     .connect(user)
-    .limitOrders([{side: OrderSide.Sell, tokenId: 2816, price: 70000000000000, quantity: 3}]);
+    .limitOrders([{side: OrderSide.Sell, option, tokenId: 2816, price: 70000000000000, quantity: 3}]);
   const receipt = await tx.wait();
   console.log((receipt?.logs[0] as EventLog).args);
 }

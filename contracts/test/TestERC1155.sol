@@ -6,12 +6,21 @@ import {IERC2981} from "@openzeppelin/contracts/interfaces/IERC2981.sol";
 import {IERC165} from "@openzeppelin/contracts/interfaces/IERC165.sol";
 
 contract TestERC1155 is ERC1155, IERC2981 {
+  uint64 public expiry = type(uint64).max;
+  address public paymentToken;
+  uint256 public seriesCount = type(uint256).max;
   address public immutable royaltyRecipient;
   uint64 public nextId = 1;
   uint64 public royaltyFee; // Base 10000
 
   constructor(address recipient) ERC1155("") {
     royaltyRecipient = recipient;
+  }
+
+  function setMarketTerms(address token, uint64 deadline, uint256 count) external {
+    paymentToken = token;
+    expiry = deadline;
+    seriesCount = count;
   }
 
   function mint(uint256 quantity) external {

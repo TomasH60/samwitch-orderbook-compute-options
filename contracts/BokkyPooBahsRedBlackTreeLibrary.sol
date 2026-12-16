@@ -98,7 +98,7 @@ library BokkyPooBahsRedBlackTreeLibrary {
     self.nodes[key].tombstoneOffset += extraTombstoneOffset;
   }
 
-  function insert(Tree storage self, uint72 key) internal {
+  function insert(Tree storage self, uint72 key) public {
     require(key != EMPTY, KeyCannotBeZero());
     uint72 cursor = EMPTY;
     uint72 probe = self.root;
@@ -127,7 +127,7 @@ library BokkyPooBahsRedBlackTreeLibrary {
     insertFixup(self, key);
   }
 
-  function remove(Tree storage self, uint72 key) internal {
+  function remove(Tree storage self, uint72 key) public {
     require(key != EMPTY, KeyCannotBeZero());
     require(exists(self, key), KeyDoesntExist());
     uint72 probe;
